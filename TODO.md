@@ -1,13 +1,13 @@
-# To Do 
-- [ ] Sync Cargo
-- [ ] Sync Truck Exterior (Liveries, Colour Choices, Visual Upgrades)
+﻿# To Do 
+- [x] Sync Cargo (hitched trailers: type, livery, condition)
+- [x] Sync Truck Exterior (livery, paint finish and colours, hood/grill/sensors/exhaust, licence plate and text, windscreen decal)
 - [ ] Ghost Mode for when too close in Collection/Drop Off Zones/Bays
 - [ ] Toggle Collision in Server Settings
-- [ ] GUI for Hosting & Joining Server
+- [x] GUI for Hosting & Joining Server (F1)
 - [x] Rework code as it is hacked together just to get things working
-- [ ] GUI for Player List
-- [ ] GUI for Player Names above Player / Trucks when inside
-- [ ] In-Game Text Chat
+- [x] GUI for Player List
+- [x] GUI for Player Names above Player / Trucks when inside
+- [x] In-Game Text Chat (T)
 - [x] Dedicated Server
 
 

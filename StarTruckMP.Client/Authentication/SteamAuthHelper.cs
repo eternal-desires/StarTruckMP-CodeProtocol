@@ -4,12 +4,14 @@ using System.Net.Http;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
+using System.Threading.Tasks;
 using BepInEx.Logging;
 using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using StarTruckMP.Client.Http;
 using StarTruckMP.Shared.Cmd.Api;
 using StarTruckMP.Shared.Dto.Api;
 using StarTruckMP.Client.UI;
+using StarTruckMP.Client.Synchronization;
 
 namespace StarTruckMP.Client.Authentication;
 
@@ -28,6 +30,7 @@ internal static class SteamAuthHelper
     /// </summary>
     public static void Run()
     {
+        var generation = MultiplayerSession.Generation;
         try
         {
             while (!Steamworks.SteamAPI.Init())
@@ -37,14 +40,23 @@ internal static class SteamAuthHelper
 
             if (!Steamworks.SteamAPI.IsSteamRunning())
             {
-                Log.LogWarning("[Auth] Steam is not running, skipping Steam authentication.");
+                MultiplayerSession.SetFailed("Steam is not running; it is needed to sign in to servers.");
                 return;
             }
 
             if (!Steamworks.SteamUser.BLoggedOn())
             {
-                Log.LogWarning("[Auth] Steam user is not logged on, skipping Steam authentication.");
+                MultiplayerSession.SetFailed("You are not signed in to Steam (offline mode?); it is needed to sign in to servers.");
                 return;
+            }
+
+            try
+            {
+                MultiplayerSession.PlatformName = Steamworks.SteamFriends.GetPersonaName();
+            }
+            catch (Exception ex)
+            {
+                Log.LogWarning("[Auth] Could not read the Steam name: " + ex.Message);
             }
 
             var steamId = Steamworks.SteamUser.GetSteamID();
@@ -72,12 +84,14 @@ internal static class SteamAuthHelper
 
             Log.LogInfo($"[Auth] Steam ticket obtained for SteamID={steamIdValue} ({ticketSize} bytes).");
 
-            Plugin.StartAttachedThread(() => Send(steamIdValue, ticketHex));
+            Plugin.StartAttachedThread(() => SendWithRetry(generation, steamIdValue, ticketHex));
         }
         catch (Exception ex)
         {
             Log.LogError("[Auth] Failed to obtain Steam auth ticket:");
             Log.LogError(ex);
+            if (MultiplayerSession.Generation == generation)
+                MultiplayerSession.SetFailed("Could not get a Steam sign-in ticket: " + ex.Message);
         }
     }
 
@@ -95,7 +109,28 @@ internal static class SteamAuthHelper
     ///   2. Verify response.params.result == "OK".
     ///   3. Compare response.params.steamid against the posted steamId field.
     /// </summary>
-    private static void Send(ulong steamId, string ticketHex)
+    /// <summary>Keeps trying (the server may still be starting) until it works or the player cancels.</summary>
+    private static void SendWithRetry(int generation, ulong steamId, string ticketHex)
+    {
+        while (MultiplayerSession.Generation == generation)
+        {
+            var error = Send(generation, steamId, ticketHex);
+            if (error == null || MultiplayerSession.Generation != generation) return;
+
+            if (HttpFactory.LastCertificateError != null)
+            {
+                MultiplayerSession.SetFailed(HttpFactory.LastCertificateError);
+                return;
+            }
+
+            MultiplayerSession.SetState(SessionState.Authenticating, $"Can't sign in to {MultiplayerSession.ServerLabel}: {error}. Retrying...");
+            for (var i = 0; i < 100 && MultiplayerSession.Generation == generation; i++)
+                Thread.Sleep(50);
+        }
+    }
+
+    /// <returns>null on success, otherwise a short reason.</returns>
+    private static string Send(int generation, ulong steamId, string ticketHex)
     {
         var url = $"https://{App.ServerAddress.Value}:{App.ServerPort.Value}/api/auth/steam";
         try
@@ -115,9 +150,7 @@ internal static class SteamAuthHelper
             if (response.StatusCode != HttpStatusCode.OK)
             {
                 Log.LogWarning("[Auth] Steam authentication failed, retrying in 5 seconds...");
-                Thread.Sleep(5000);
-                Send(steamId, ticketHex);
-                return;
+                return $"the server refused the Steam ticket ({(int)response.StatusCode})";
             }
 
             using var stream = response.Content.ReadAsStream();
@@ -126,19 +159,19 @@ internal static class SteamAuthHelper
             {
                 var rawResult = response.Content.ReadAsStringAsync().Result;
                 App.Log.LogError($"[Auth] Failed to parse Steam auth response body. Content: {rawResult}");
-                return;
+                return "unexpected answer from the server";
             }
             
-            App.Log.LogInfo($"[Auth] Steam token: {body.Token}");
+            App.Log.LogInfo("[Auth] Steam sign-in accepted, session token received.");
             if (body.Token == null)
             {
                 var rawResult = response.Content.ReadAsStringAsync().Result;
                 App.Log.LogError($"[Auth] Token was empty. Content: {rawResult}");
             }
 
-            if (body.Token == null) return;
+            if (body.Token == null) return "the server sent no session token";
+            if (MultiplayerSession.Generation != generation) return null;
             
-            PlayerState.Token = body.Token;
 
             if (!string.IsNullOrEmpty(body.ServerPublicKey))
             {
@@ -156,19 +189,31 @@ internal static class SteamAuthHelper
             {
                 App.Log.LogWarning("[Auth] Steam - server did not return a public key; UDP encryption will not be established.");
             }
+
+            // Set last: the network thread starts connecting as soon as a token exists.
+            PlayerState.Token = body.Token;
             
             OverlayManager.SetSessionTokenAndNavigate(
                 body.Token,
                 $"https://{App.ServerAddress.Value}:{App.ServerPort.Value}/overlay");
+            return null;
         }
         catch (Exception ex)
         {
-            Log.LogError($"[Auth] Steam HTTP request failed: ({url})");
-            Log.LogError(ex);
-
-            Log.LogWarning("[Auth] Steam authentication failed, retrying in 5 seconds...");
-            Thread.Sleep(5000);
-            Send(steamId, ticketHex);
+            Log.LogWarning($"[Auth] Steam HTTP request to {url} failed: {ex.GetBaseException().Message}");
+            return ex.GetBaseException() switch
+            {
+                System.Net.Sockets.SocketException se => se.SocketErrorCode switch
+                {
+                    System.Net.Sockets.SocketError.ConnectionRefused => "nothing is listening on that port",
+                    System.Net.Sockets.SocketError.HostNotFound or System.Net.Sockets.SocketError.NoData => "address not found",
+                    System.Net.Sockets.SocketError.TimedOut => "no answer",
+                    _ => se.SocketErrorCode.ToString()
+                },
+                TaskCanceledException or TimeoutException => "no answer",
+                System.Security.Authentication.AuthenticationException => "certificate rejected",
+                var other => other.Message
+            };
         }
     }
 }

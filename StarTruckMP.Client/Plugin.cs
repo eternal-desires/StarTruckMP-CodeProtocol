@@ -28,8 +28,10 @@ public class Plugin : BasePlugin
 {
     internal new static ManualLogSource Log;
 
+#if XBOX_GDK
     /// <summary>Global access to the Xbox auth manager. Available after Load().</summary>
     private static XboxAuthManager XboxAuth => GdkTickerComponent.AuthManager;
+#endif
 
     public override void Load()
     {
@@ -42,14 +44,23 @@ public class Plugin : BasePlugin
         App.Log = Log;
         App.Configure(Config);
 
+#if XBOX_GDK
         SetupXboxAuth();
+#else
+        if (FindAssembly(null, "XGamingRuntime") != null)
+            Log.LogWarning("Xbox (GDK) version detected, but this build was compiled without Xbox support. Build against the Xbox interop to enable Xbox sign-in.");
+#endif
         SetupSteamAuth();
         SetupComponents();
         SetupUI();
 
         Network.SetupConnection();
+        if (App.AutoConnect.Value)
+            MultiplayerSession.Join(App.ServerAddress.Value, App.ServerPort.Value);
         
+#if XBOX_GDK
         Harmony.CreateAndPatchAll(typeof(ClientHooks));
+#endif
         Harmony.CreateAndPatchAll(typeof(AIVehicleTruck_Patch));
         Harmony.CreateAndPatchAll(typeof(AIVehicleDef_Patch));
         
@@ -72,15 +83,17 @@ public class Plugin : BasePlugin
 
     private void SetupComponents()
     {
-        ClassInjector.RegisterTypeInIl2Cpp<TruckControllerComponent>();
+        ClassInjector.RegisterTypeInIl2Cpp<RemoteTransformComponent>();
         ClassInjector.RegisterTypeInIl2Cpp<GameEventsComponent>();
         ClassInjector.RegisterTypeInIl2Cpp<NetworkEventsComponent>();
         ClassInjector.RegisterTypeInIl2Cpp<RunCodeComponent>();
         ClassInjector.RegisterTypeInIl2Cpp<CbRadioPttComponent>();
         ClassInjector.RegisterTypeInIl2Cpp<CbRadioSpeakerComponent>();
+        ClassInjector.RegisterTypeInIl2Cpp<MultiplayerMenuComponent>();
         AddComponent<GameEventsComponent>();
         AddComponent<NetworkEventsComponent>();
         AddComponent<RunCodeComponent>();
+        AddComponent<MultiplayerMenuComponent>();
     }
 
     #region Steam auth
@@ -95,11 +108,13 @@ public class Plugin : BasePlugin
 
         // Delegate to the isolated helper so the CLR never JIT-compiles Steamworks
         // types on platforms where the assembly is absent (e.g. Xbox Game Pass).
-        StartAttachedThread(SteamAuthHelper.Run);
+        // Sign-in happens when the player joins a server from the menu.
+        MultiplayerSession.Authenticate = () => StartAttachedThread(SteamAuthHelper.Run);
     }
 
     #endregion
     
+#if XBOX_GDK
     #region Xbox auth
 
     private void SetupXboxAuth()
@@ -128,7 +143,16 @@ public class Plugin : BasePlugin
             // but the HTTP call runs on a background thread to avoid blocking the game loop.
             var xuid = XboxAuth.Xuid;
             var gamertag = XboxAuth.Gamertag;
-            StartAttachedThread(() => SendXboxAuth(xuid, gamertag, token));
+            _xboxCredentials = (xuid, gamertag, token);
+            MultiplayerSession.PlatformName = gamertag;
+            if (MultiplayerSession.WantsConnection && string.IsNullOrEmpty(PlayerState.Token))
+                StartAttachedThread(() => SendXboxAuth(xuid, gamertag, token));
+        };
+        MultiplayerSession.Authenticate = () =>
+        {
+            if (_xboxCredentials is { } c)
+                StartAttachedThread(() => SendXboxAuth(c.Xuid, c.Gamertag, c.Token));
+            // otherwise OnXblToken sends it once Xbox sign-in completes
         };
     }
 
@@ -147,8 +171,11 @@ public class Plugin : BasePlugin
     ///   3. Verify the JWT RS256 signature with those keys.
     ///   4. Extract XUID from the JWT claims and compare with the posted xuid field.
     /// </summary>
+    private static (ulong Xuid, string Gamertag, string Token)? _xboxCredentials;
+
     private static void SendXboxAuth(ulong xuid, string gamertag, string xblToken)
     {
+        if (!MultiplayerSession.WantsConnection) return;
         var url = $"https://{App.ServerAddress.Value}:{App.ServerPort.Value}/api/auth/xbox";
         try
         {
@@ -176,10 +203,9 @@ public class Plugin : BasePlugin
 
             using var stream = response.Content.ReadAsStream();
             var body = JsonSerializer.Deserialize<TicketAuthenticationDto>(stream, App.JsonReaderOptions);
-            App.Log.LogInfo($"[Auth] Token: {body?.Token}");
+            App.Log.LogInfo("[Auth] Xbox sign-in accepted.");
 
             if (body?.Token == null) return;
-            PlayerState.Token = body.Token;
 
             if (!string.IsNullOrEmpty(body.ServerPublicKey))
             {
@@ -197,6 +223,9 @@ public class Plugin : BasePlugin
             {
                 App.Log.LogWarning("[Auth] Xbox - server did not return a public key; UDP encryption will not be established.");
             }
+
+            // Set last: the network thread starts connecting as soon as a token exists.
+            PlayerState.Token = body.Token;
 
             OverlayManager.SetSessionTokenAndNavigate(
                 body.Token,
@@ -231,6 +260,7 @@ public class Plugin : BasePlugin
     }
     
     #endregion
+#endif
 
     #region Force Assembly Load
 

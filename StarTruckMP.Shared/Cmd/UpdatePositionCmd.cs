@@ -17,5 +17,8 @@ namespace StarTruckMP.Shared.Cmd
         public bool IsTruck { get; set; }
         [Key(5)]
         public bool InSeat { get; set; }
+        /// <summary>Sender's clock in seconds when the position was sampled (protocol 3+).</summary>
+        [Key(6)]
+        public double Time { get; set; }
     }
 }

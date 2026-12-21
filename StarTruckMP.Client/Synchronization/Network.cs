@@ -23,8 +23,12 @@ public class Network
     public static event Action<int> OnPlayerDisconnected;
     public static event Action<UpdateTrailerDto> OnTrailerUpdate;
     public static event Action<VoiceDto> OnVoiceReceived;
+    /// <summary>A player's display name (net id, name), from the server's player snapshot.</summary>
+    public static event Action<int, string> OnPlayerInfo;
+    /// <summary>A chat line from a player or the server (network thread).</summary>
+    public static event Action<ChatDto> OnChat;
 
-    private static bool _isInitialized;
+    private static bool _lastDisconnectWasRejection;
     private static NetManager _client;
     private static NetPeer _server;
     private static bool _handshakeCompleted = false;
@@ -37,22 +41,21 @@ public class Network
     private static SessionCipher? _sessionCipher;
 
     public static int NetId => _netId;
+    /// <summary>Round-trip time to the server in milliseconds, or -1 when not connected.</summary>
+    public static int Ping => IsConnected ? _server.Ping : -1;
+    public static bool IsConnected => _handshakeCompleted && _server != null &&
+                                      (_server.ConnectionState & ConnectionState.Connected) != 0;
+
+    private const int PollIntervalMs = 5;
+    private const int ReconnectDelayMs = 5000;
     
     /// <summary>
-    /// This should only run once, on plugin startup.
+    /// This should only run once, on plugin startup. The connection itself is made when the player
+    /// joins a server from the menu (see <see cref="MultiplayerSession"/>) and is in a loaded save.
     /// </summary>
-    /// <returns></returns>
     public static void SetupConnection()
     {
-        GameEventsComponent.ArrivedAtSector += _ =>
-        {
-            if (_isInitialized) return;
-            
-            // Loaded into the map, start server connection
-            _isInitialized = true;
-
-            Plugin.StartAttachedThread(Polling);
-        };
+        Plugin.StartAttachedThread(Polling);
     }
 
     public static void SendServerMessage<T>(T data, PacketType packetType)
@@ -63,21 +66,19 @@ public class Network
             {
                 PacketType.UpdatePosition => DeliveryMethod.Unreliable,
                 PacketType.ProtocolHello  => DeliveryMethod.ReliableOrdered,
+                PacketType.Chat           => DeliveryMethod.ReliableOrdered,
                 _                         => DeliveryMethod.ReliableSequenced
             };
 
             // ProtocolHello is sent before the cipher exists - always plaintext.
-            if (packetType == PacketType.ProtocolHello || _sessionCipher is null)
-            {
-                _server.Send(data.Serialize(packetType), deliveryMethod);
-            }
-            else
-            {
-                _server.Send(BuildEncryptedPacket(data.Serialize(packetType)), deliveryMethod);
-            }
+            if (_server == null) return;
+            var serialized = data.Serialize(packetType);
+            _server.Send(packetType == PacketType.ProtocolHello || _sessionCipher is null
+                ? serialized
+                : BuildEncryptedPacket(serialized), deliveryMethod);
 
             if (packetType != PacketType.UpdatePosition)
-                App.Log.LogInfo($"Packet:{packetType} out {data.Serialize(packetType).Length} bytes");
+                App.Log.LogInfo($"Packet:{packetType} out {serialized.Length} bytes");
         }
         catch (Exception e)
         {
@@ -89,7 +90,7 @@ public class Network
     /// <summary>Do not use this for normal messages.</summary>
     public static void SendOpusFrame(byte[] opusFrame)
     {
-        if (_sessionCipher is null)
+        if (_sessionCipher is null || !IsConnected)
         {
             // Cipher not ready yet - drop the frame; it will be missed but that's acceptable.
             return;
@@ -118,56 +119,171 @@ public class Network
 
     private static void Polling()
     {
-        // Setup connection
-        try
+        // Runs for the whole game session. It connects while the player wants to be on a server and
+        // is in a loaded save, reconnects after drops (e.g. a server restart), and disconnects when
+        // the player leaves, switches servers or quits to the main menu.
+        while (true)
         {
-            if (!IPEndPoint.TryParse($"{App.ServerAddress.Value}:{App.ServerPort.Value}", out var endPoint))
+            try
             {
-                App.Log.LogError($"Invalid endpoint {App.ServerAddress.Value}:{App.ServerPort.Value}");
-                return;
+                PollOnce();
+            }
+            catch (Exception e)
+            {
+                App.Log.LogError("Network loop error:");
+                App.Log.LogError(e);
+                Thread.Sleep(1000);
+            }
+        }
+    }
+
+    private static void PollOnce()
+    {
+        if (!MultiplayerSession.WantsConnection || string.IsNullOrEmpty(PlayerState.Token))
+        {
+            Thread.Sleep(100);
+            return;
+        }
+
+        if (!GameEventsComponent.InWorld)
+        {
+            MultiplayerSession.SetState(SessionState.WaitingForWorld, $"Signed in to {MultiplayerSession.ServerLabel}. Load a save to join.");
+            Thread.Sleep(200);
+            return;
+        }
+
+        var generation = MultiplayerSession.Generation;
+        MultiplayerSession.SetState(SessionState.Connecting, $"Connecting to {MultiplayerSession.ServerLabel}...");
+        if (!Connect())
+        {
+            MultiplayerSession.SetState(SessionState.Connecting, $"Can't reach {MultiplayerSession.ServerLabel}, retrying...");
+            SleepUnlessCancelled(ReconnectDelayMs, generation);
+            return;
+        }
+
+        var connectStarted = DateTime.UtcNow;
+        while (_server.ConnectionState != ConnectionState.Disconnected)
+        {
+            _client.PollEvents();
+            Thread.Sleep(PollIntervalMs);
+
+            if (MultiplayerSession.Generation != generation || !GameEventsComponent.InWorld)
+            {
+                // Left the server, switched servers, or went back to the main menu.
+                _server.Disconnect();
+                break;
             }
 
-            var listener = new EventBasedNetListener();
-            _client  = new NetManager(listener);
+            // LiteNetLib gives up after its own timeout; a handshake that never completes is treated the same way.
+            if (!_handshakeCompleted && (DateTime.UtcNow - connectStarted).TotalSeconds > 15)
+            {
+                App.Log.LogWarning("Handshake timed out, reconnecting.");
+                _server.Disconnect();
+            }
+        }
+        _client.PollEvents(); // deliver the disconnect event
+        _client.Stop();
 
-            listener.PeerConnectedEvent += ListenerOnPeerConnectedEvent;
-            listener.PeerDisconnectedEvent += ListenerOnPeerDisconnectedEvent;
-            listener.NetworkErrorEvent += ListenerOnNetworkErrorEvent;
-            listener.NetworkReceiveEvent += ListenerOnNetworkReceiveEvent;
-            
+        if (MultiplayerSession.Generation != generation)
+            return; // the player asked for this, nothing to retry
+
+        if (!GameEventsComponent.InWorld)
+            return; // reconnects once a save is loaded again
+
+        if (_lastDisconnectWasRejection)
+        {
+            // Token no longer valid (server restarted or session expired): authenticate again.
+            _lastDisconnectWasRejection = false;
+            PlayerState.Token = "";
+            PlayerState.ServerPublicKey = null;
+            MultiplayerSession.SetState(SessionState.Authenticating, $"Signing in to {MultiplayerSession.ServerLabel} again...");
+            MultiplayerSession.Authenticate?.Invoke();
+            return;
+        }
+
+        App.Log.LogWarning($"Disconnected from server, retrying in {ReconnectDelayMs / 1000}s...");
+        MultiplayerSession.SetState(SessionState.Connecting, $"Lost connection to {MultiplayerSession.ServerLabel}, reconnecting...");
+        SleepUnlessCancelled(ReconnectDelayMs, generation);
+    }
+
+    private static void SleepUnlessCancelled(int ms, int generation)
+    {
+        var until = DateTime.UtcNow.AddMilliseconds(ms);
+        while (DateTime.UtcNow < until && MultiplayerSession.Generation == generation)
+            Thread.Sleep(50);
+    }
+
+    private static bool Connect()
+    {
+        try
+        {
+            if (string.IsNullOrEmpty(PlayerState.Token))
+            {
+                App.Log.LogWarning("No session token yet (authentication pending), waiting before connecting.");
+                return false;
+            }
+
+            if (!TryResolveEndPoint(out var endPoint))
+            {
+                App.Log.LogError($"Invalid or unresolvable server address {App.ServerAddress.Value}:{App.ServerPort.Value}");
+                return false;
+            }
+
+            if (_client == null)
+            {
+                var listener = new EventBasedNetListener();
+                _client = new NetManager(listener)
+                {
+                    DisconnectTimeout = 10000,
+                    UpdateTime = 10
+                };
+                listener.PeerConnectedEvent += ListenerOnPeerConnectedEvent;
+                listener.PeerDisconnectedEvent += ListenerOnPeerDisconnectedEvent;
+                listener.NetworkErrorEvent += ListenerOnNetworkErrorEvent;
+                listener.NetworkReceiveEvent += ListenerOnNetworkReceiveEvent;
+            }
+
             _client.Start();
+            _handshakeCompleted = false;
 
             // Generate ephemeral ECDH key pair before connecting.
             _ephemeralKey?.Dispose();
             _ephemeralKey = ClientKeyExchange.GenerateEphemeralKeyPair();
 
-            var data = new ProtocolAuthenticateCmd
-            {
-                Token = PlayerState.Token
-            };
-            
+            var data = new ProtocolAuthenticateCmd { Token = PlayerState.Token };
             _server = _client.Connect(endPoint, data.Serialize(PacketType.ProtocolAuthenticate));
+            return _server != null;
         }
         catch (Exception e)
         {
             App.Log.LogError("Failed to connect to server:");
             App.Log.LogError(e);
-            return;
+            return false;
         }
-        
-        while (!_handshakeCompleted)
-        {
-            _client.PollEvents();
-            Thread.Sleep(50);
-        }
+    }
 
-        while ((_server.ConnectionState & ConnectionState.Connected) == ConnectionState.Connected)
+    /// <summary>Accepts an IP address or a host name (e.g. a domain pointing at the server).</summary>
+    private static bool TryResolveEndPoint(out IPEndPoint endPoint)
+    {
+        endPoint = null;
+        if (!int.TryParse(App.ServerPort.Value, out var port)) return false;
+        var host = App.ServerAddress.Value.Trim();
+        if (IPAddress.TryParse(host, out var ip))
         {
-            _client.PollEvents();
-            Thread.Sleep(50);
+            endPoint = new IPEndPoint(ip, port);
+            return true;
         }
-        
-        App.Log.LogError("Server Polling end. Connection state: " + _server.ConnectionState);
+        try
+        {
+            foreach (var address in Dns.GetHostAddresses(host))
+            {
+                if (address.AddressFamily != AddressFamily.InterNetwork) continue;
+                endPoint = new IPEndPoint(address, port);
+                return true;
+            }
+        }
+        catch (SocketException) { }
+        return false;
     }
 
     private static void ListenerOnNetworkReceiveEvent(NetPeer peer, NetPacketReader reader, byte channel, DeliveryMethod deliveryMethod)
@@ -246,6 +362,9 @@ public class Network
                 case PacketType.ProtocolMismatch:
                     HandleMismatch(raw.Deserialize<ProtocolMismatchDto>());
                     break;
+                case PacketType.Chat:
+                    OnChat?.Invoke(raw.Deserialize<ChatDto>());
+                    break;
                 default:
                     App.Log.LogError($"Received not handled packet type {packetType}");
                     break;
@@ -281,12 +400,25 @@ public class Network
             return;
         }
 
+        OnPlayerInfo?.Invoke(snapshot.NetId, snapshot.Name);
+
         OnPlayerSectorUpdate?.Invoke(new UpdateSectorDto
         {
             NetId = snapshot.NetId,
             Sector = snapshot.Sector
         });
         
+        OnPlayerPositionUpdate?.Invoke(new UpdatePositionDto
+        {
+            NetId = snapshot.NetId,
+            Position = snapshot.Truck.Position,
+            Rotation = snapshot.Truck.Rotation,
+            Velocity = snapshot.Truck.Velocity,
+            AngVel = snapshot.Truck.AngVel,
+            IsTruck = true,
+            InSeat = false
+        });
+
         OnPlayerPositionUpdate?.Invoke(new UpdatePositionDto
         {
             NetId = snapshot.NetId,
@@ -302,6 +434,7 @@ public class Network
         {
             NetId = snapshot.NetId,
             Livery = snapshot.Livery,
+            Exterior = snapshot.Exterior
         });
         
         OnTrailerUpdate?.Invoke(new UpdateTrailerDto
@@ -309,7 +442,8 @@ public class Network
             NetId = snapshot.NetId,
             TrailerCount = snapshot.TrailersCount,
             LiveryId = snapshot.TrailerLivery,
-            CargoTypeId = snapshot.TrailerCargoTypeId
+            CargoTypeId = snapshot.TrailerCargoTypeId,
+            Containers = snapshot.Containers
         });
     }
 
@@ -337,6 +471,9 @@ public class Network
     {
         App.Log.LogError($"Protocol mismatch with server ({mismatch.ServerVersion}). Please update your client (min {mismatch.MinSupportedVersion}).");
         _handshakeCompleted = false;
+        MultiplayerSession.SetFailed(mismatch.ServerVersion > NetProtocol.CurrentVersion
+            ? $"The server runs a newer StarTruckMP (protocol {mismatch.ServerVersion}, yours is {NetProtocol.CurrentVersion}). Update the mod."
+            : $"The server runs an older StarTruckMP (protocol {mismatch.ServerVersion}, yours is {NetProtocol.CurrentVersion}). The server needs updating.");
         _server.Disconnect();
     }
 
@@ -360,7 +497,7 @@ public class Network
             {
                 _ephemeralKey.Dispose();
                 _ephemeralKey = null;
-                PlayerState.ServerPublicKey = null;
+                // The server public key is kept: it is valid for the server's lifetime and needed to reconnect.
             }
         }
         else
@@ -370,6 +507,7 @@ public class Network
 
         _handshakeCompleted = true;
         _netId = welcome.NetId;
+        MultiplayerSession.SetState(SessionState.Connected, $"Connected to {MultiplayerSession.ServerLabel}");
         OnConnected?.Invoke(_netId);
         App.Log.LogInfo("Handshake completed with server. NetId: " + _netId);
     }
@@ -387,7 +525,9 @@ public class Network
     private static void ListenerOnPeerDisconnectedEvent(NetPeer peer, DisconnectInfo disconnectInfo)
     {
         App.Log.LogInfo($"Disconnected from server {peer.Address}:{peer.Port} ({disconnectInfo.Reason})");
+        _lastDisconnectWasRejection = disconnectInfo.Reason == DisconnectReason.ConnectionRejected;
         _handshakeCompleted = false;
+        _netId = -1;
         OnDisconnected?.Invoke();
     }
 
@@ -402,7 +542,8 @@ public class Network
             ProtocolVersion = NetProtocol.CurrentVersion,
             ClientPublicKey = _ephemeralKey is not null
                 ? ClientKeyExchange.ExportPublicKeyBytes(_ephemeralKey)
-                : Array.Empty<byte>()
+                : Array.Empty<byte>(),
+            Name = MultiplayerSession.LocalName
         };
         SendServerMessage(hello, PacketType.ProtocolHello);
         App.Log.LogInfo($"Connected to server {peer.Address}:{peer.Port}, waiting for handshake...");

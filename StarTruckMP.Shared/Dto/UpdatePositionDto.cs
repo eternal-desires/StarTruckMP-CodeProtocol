@@ -19,5 +19,8 @@ namespace StarTruckMP.Shared.Dto
         public bool IsTruck { get; set; }
         [Key(6)]
         public bool InSeat { get; set; }
+        /// <summary>Sender's clock in seconds when the position was sampled, 0 if unknown (protocol 3+).</summary>
+        [Key(7)]
+        public double Time { get; set; }
     }
 }

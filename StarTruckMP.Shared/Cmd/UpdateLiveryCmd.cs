@@ -7,5 +7,8 @@ namespace StarTruckMP.Shared.Cmd
     {
         [Key(0)]
         public string Livery { get; set; } = string.Empty;
+
+        [Key(1)]
+        public Dto.ExteriorDto Exterior { get; set; } = new();
     }
 }

@@ -140,6 +140,7 @@ public class ServerManager
 
         var payload = new PlayerDisconnectedDto { NetId = peer.Id };
         QueueSendReliableToAllExcept(payload.Serialize(PacketType.PlayerDisconnected), peer.Id);
+        SendSystemChat($"{removedPlayer.Name} left", peer.Id);
     }
 
     private void ListenerOnPeerAddressChangedEvent(NetPeer peer, IPEndPoint previousAddress)
@@ -262,6 +263,9 @@ public class ServerManager
             case PacketType.UpdateTrailer:
                 HandleUpdateTrailer(packet.PeerId, player, packet.Raw);
                 break;
+            case PacketType.Chat:
+                HandleChat(packet.PeerId, player, packet.Raw);
+                break;
             default:
                 _logger.LogWarning("Unhandled packet type {PacketType} from peer {PeerId}", packet.PacketType, packet.PeerId);
                 break;
@@ -350,8 +354,10 @@ public class ServerManager
         return new PlayerSnapshotDto
         {
             NetId = player.Id,
+            Name = player.Name,
             Sector = player.Sector,
             Livery = player.Livery,
+            Exterior = player.Exterior,
             Player = new TransformDto
             {
                 Position = player.PlayerPosition,
@@ -368,7 +374,8 @@ public class ServerManager
             },
             TrailerLivery = player.TrailerLivery,
             TrailersCount = player.TrailerCount,
-            TrailerCargoTypeId = player.TrailerCargoTypeId
+            TrailerCargoTypeId = player.TrailerCargoTypeId,
+            Containers = player.Containers
         };
     }
 
@@ -412,8 +419,17 @@ public class ServerManager
             return;
         }
 
+        if (_playerContainer.SnapshotPlayers().Count(x => x.HandshakeCompleted) >= _settings.MaxPlayers)
+        {
+            _logger.LogWarning("Server full ({MaxPlayers} players), rejecting peer {PeerId}.", _settings.MaxPlayers, peerId);
+            _server.GetPeerById(peerId)?.Disconnect();
+            return;
+        }
+
         player.HandshakeCompleted = true;
         player.ProtocolVersion = hello.ProtocolVersion;
+        player.Name = SanitizeName(hello.Name, peerId);
+        _logger.LogInformation("Peer {PeerId} joined as '{Name}'", peerId, player.Name);
 
         // ProtocolWelcome is sent in plaintext - the client will use its own local key derivation.
         // From this point on all other packets are encrypted.
@@ -435,6 +451,14 @@ public class ServerManager
 
         var connectedPayload = ToSnapshot(player);
         QueueSendReliableToAllExcept(connectedPayload.Serialize(PacketType.PlayerConnected), peerId);
+        SendSystemChat($"{player.Name} joined", peerId);
+    }
+
+    private static string SanitizeName(string? name, int peerId)
+    {
+        var clean = new string((name ?? string.Empty).Where(c => !char.IsControl(c)).ToArray()).Trim();
+        if (clean.Length > 32) clean = clean[..32];
+        return clean.Length == 0 ? $"Trucker {peerId}" : clean;
     }
 
     private static bool IsVersionSupported(ushort version)
@@ -486,7 +510,8 @@ public class ServerManager
             Velocity = positionData.Velocity,
             AngVel = positionData.AngVel,
             IsTruck = positionData.IsTruck,
-            InSeat = positionData.InSeat
+            InSeat = positionData.InSeat,
+            Time = positionData.Time
         };
 
         QueueSendToAllExcept(updateData.Serialize(PacketType.UpdatePosition), peerId, channel, deliveryMethod);
@@ -507,9 +532,11 @@ public class ServerManager
     private void HandleUpdateLivery(int peerId, Player player, byte[] raw)
     {
         var liveryData = PacketSerializer.Deserialize<UpdateLiveryCmd>(raw);
-        player.Livery = liveryData.Livery;
+        player.Livery = Clip(liveryData.Livery, 64);
+        player.Exterior = SanitizeExterior(liveryData.Exterior);
+        if (player.Exterior.LiveryId.Length == 0) player.Exterior.LiveryId = player.Livery;
 
-        var update = new UpdateLiveryDto { NetId = peerId, Livery = player.Livery };
+        var update = new UpdateLiveryDto { NetId = peerId, Livery = player.Livery, Exterior = player.Exterior };
         QueueSendReliableToAllExcept(update.Serialize(PacketType.UpdateLivery), peerId);
 
         if (_logger.IsEnabled(LogLevel.Trace))
@@ -522,18 +549,78 @@ public class ServerManager
         player.TrailerCount = trailerData.TrailerCount;
         player.TrailerLivery = trailerData.LiveryId;
         player.TrailerCargoTypeId = trailerData.CargoTypeId;
+        player.Containers = (trailerData.Containers ?? []).Take(16).ToArray();
 
         var update = new UpdateTrailerDto
         {
             NetId = packetPeerId,
             TrailerCount = trailerData.TrailerCount,
             LiveryId = trailerData.LiveryId,
-            CargoTypeId = trailerData.CargoTypeId
+            CargoTypeId = trailerData.CargoTypeId,
+            Containers = player.Containers
         };
         QueueSendReliableToAllExcept(update.Serialize(PacketType.UpdateTrailer), packetPeerId);
 
         if (_logger.IsEnabled(LogLevel.Trace))
             _logger.LogTrace("Peer {peerId} updated trailer, count {count} with livery {livery}", packetPeerId, trailerData.TrailerCount, trailerData.LiveryId);
+    }
+
+    private const int MaxChatLength = 200;
+    private const int ChatBurst = 5;
+    private static readonly TimeSpan ChatWindow = TimeSpan.FromSeconds(5);
+
+    private void HandleChat(int peerId, Player player, byte[] raw)
+    {
+        var chat = PacketSerializer.Deserialize<ChatCmd>(raw);
+        var text = new string((chat.Text ?? string.Empty).Where(c => !char.IsControl(c)).ToArray()).Trim();
+        if (text.Length == 0) return;
+        if (text.Length > MaxChatLength) text = text[..MaxChatLength];
+
+        // At most ChatBurst messages per ChatWindow; the sender is told instead of the message being lost silently.
+        var now = DateTime.UtcNow;
+        while (player.ChatTimes.Count > 0 && now - player.ChatTimes.Peek() > ChatWindow) player.ChatTimes.Dequeue();
+        if (player.ChatTimes.Count >= ChatBurst)
+        {
+            var slowDown = new ChatDto { Text = "You're sending messages too fast.", System = true };
+            QueueSendToPeer(slowDown.Serialize(PacketType.Chat), peerId, ReliableChannel, DeliveryMethod.ReliableOrdered);
+            return;
+        }
+        player.ChatTimes.Enqueue(now);
+
+        _logger.LogInformation("[Chat] {Name}: {Text}", player.Name, text);
+        // Echoed to the sender too, so everyone sees the same order.
+        var dto = new ChatDto { NetId = peerId, Name = player.Name, Text = text };
+        QueueSendToAllExcept(dto.Serialize(PacketType.Chat), -1, ReliableChannel, DeliveryMethod.ReliableOrdered);
+    }
+
+    private void SendSystemChat(string text, int exceptPeerId)
+    {
+        var dto = new ChatDto { Text = text, System = true };
+        QueueSendToAllExcept(dto.Serialize(PacketType.Chat), exceptPeerId, ReliableChannel, DeliveryMethod.ReliableOrdered);
+    }
+
+    private static string Clip(string? value, int max)
+    {
+        var clean = new string((value ?? string.Empty).Where(c => !char.IsControl(c)).ToArray());
+        return clean.Length > max ? clean[..max] : clean;
+    }
+
+    private static ExteriorDto SanitizeExterior(ExteriorDto? e)
+    {
+        e ??= new ExteriorDto();
+        return new ExteriorDto
+        {
+            LiveryId = Clip(e.LiveryId, 64),
+            Material = Clip(e.Material, 64),
+            Colors = (e.Colors ?? []).Take(16).ToArray(),
+            HoodOrnament = Clip(e.HoodOrnament, 64),
+            HoodGrill = Clip(e.HoodGrill, 64),
+            Exhausts = Clip(e.Exhausts, 64),
+            HoodSensors = Clip(e.HoodSensors, 64),
+            LicensePlate = Clip(e.LicensePlate, 64),
+            LicensePlateLabel = Clip(e.LicensePlateLabel, 32),
+            WindscreenDecal = Clip(e.WindscreenDecal, 64)
+        };
     }
 
     private void QueueSendReliableToAllExcept(byte[] payload, int exceptPeerId)

@@ -14,6 +14,7 @@
         ProtocolAuthenticate,
         UpdateTrailer,
         Voice,
-        EncryptedPayload
+        EncryptedPayload,
+        Chat
     }
 }

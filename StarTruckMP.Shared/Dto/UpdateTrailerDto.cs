@@ -13,4 +13,6 @@ public class UpdateTrailerDto
     public string LiveryId { get; set; }
     [Key(3)]
     public string CargoTypeId { get; set; }
+    [Key(4)]
+    public ContainerDto[] Containers { get; set; } = [];
 }

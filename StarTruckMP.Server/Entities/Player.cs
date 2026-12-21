@@ -10,8 +10,13 @@ public class Player(int id)
     public int Id { get; set; } = id;
     public bool HandshakeCompleted { get; set; }
     public ushort ProtocolVersion { get; set; }
+    public string Name { get; set; } = string.Empty;
     public string Sector { get; set; } = "none";
     public string Livery { get; set; } = string.Empty;
+    public StarTruckMP.Shared.Dto.ExteriorDto Exterior { get; set; } = new();
+
+    /// <summary>When this player's recent chat messages were sent, for rate limiting.</summary>
+    public Queue<DateTime> ChatTimes { get; } = new();
 
     /// <summary>
     /// Per-player ChaCha20-Poly1305 session cipher, available after the ECDH handshake.
@@ -34,4 +39,5 @@ public class Player(int id)
     public int TrailerCount { get; set; }
     public string TrailerLivery { get; set; } = string.Empty;
     public string TrailerCargoTypeId { get; set; } = string.Empty;
+    public StarTruckMP.Shared.Dto.ContainerDto[] Containers { get; set; } = [];
 }

@@ -13,5 +13,8 @@ public class ProtocolHelloCmd
     /// Sent in clear during the handshake so the server can derive the shared session key.
     /// </summary>
     public byte[] ClientPublicKey { get; set; } = Array.Empty<byte>();
+
+    /// <summary>Name shown to other players (the Steam name by default).</summary>
+    public string Name { get; set; } = string.Empty;
 }
 

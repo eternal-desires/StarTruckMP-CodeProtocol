@@ -14,7 +14,13 @@ internal class Program
 {
     public static void Main(string[] args)
     {
-        var builder = WebApplication.CreateBuilder(args);
+        // Settings and certificates live in the working directory; the overlay UI (wwwroot) next to the exe.
+        // The game client relies on this to run a hosted server from a data folder of its own.
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+        {
+            Args = args,
+            ContentRootPath = AppContext.BaseDirectory
+        });
         
         if (!File.Exists("server.json"))
         {
@@ -23,7 +29,7 @@ internal class Program
             File.WriteAllText("server.json", JsonSerializer.Serialize(defaultSettings, App.JsonOptionsWrite));
         }
 
-        builder.Configuration.AddJsonFile("server.json", false, true);
+        builder.Configuration.AddJsonFile(Path.GetFullPath("server.json"), false, true);
 
         builder.Host
             .UseSystemd()

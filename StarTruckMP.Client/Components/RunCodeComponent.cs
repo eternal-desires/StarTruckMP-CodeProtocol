@@ -24,11 +24,32 @@ public class RunCodeComponent : MonoBehaviour
         #endif
     }
 
+    #if DEBUG
+    // Dev hook: drop a C# script at BepInEx/startruckmp-debug/run.csx and it runs on the main thread;
+    // the logs are written to BepInEx/startruckmp-debug/out.txt. Lets tooling drive the game without the overlay.
+    private static readonly string DebugDir = System.IO.Path.Combine(BepInEx.Paths.BepInExRootPath, "startruckmp-debug");
+    private float _nextFileCheck;
+    #endif
+
     private void Update()
     {
         #if DEBUG
         while (_pendingScripts.TryDequeue(out var payload))
             ExecuteCodeOnMainThread(payload);
+
+        if (Time.unscaledTime >= _nextFileCheck)
+        {
+            _nextFileCheck = Time.unscaledTime + 0.25f;
+            var scriptPath = System.IO.Path.Combine(DebugDir, "run.csx");
+            if (System.IO.File.Exists(scriptPath))
+            {
+                string code;
+                try { code = System.IO.File.ReadAllText(scriptPath); System.IO.File.Delete(scriptPath); }
+                catch (System.IO.IOException) { return; }
+                var logs = ExecuteCodeOnMainThread(code);
+                System.IO.File.WriteAllLines(System.IO.Path.Combine(DebugDir, "out.txt"), logs);
+            }
+        }
         #endif
     }
 
@@ -48,11 +69,11 @@ public class RunCodeComponent : MonoBehaviour
         _pendingScripts.Enqueue(message ?? string.Empty);
     }
 
-    private void ExecuteCodeOnMainThread(string payload)
+    private List<string> ExecuteCodeOnMainThread(string payload)
     {
+        var globals = new ScriptGlobals();
         try
         {
-            var globals = new ScriptGlobals();
             try
             {
                 var code = NormalizeCodePayload(payload);
@@ -60,7 +81,7 @@ public class RunCodeComponent : MonoBehaviour
                 {
                     globals.Log("No code received.");
                     OverlayManager.PostMessage("runcodeResponse", new RunCodeResponse { Status = 0, Logs = globals.Logs.ToArray() });
-                    return;
+                    return globals.Logs;
                 }
 
                 var assemblies = AppDomain.CurrentDomain.GetAssemblies()
@@ -71,7 +92,8 @@ public class RunCodeComponent : MonoBehaviour
                         "StarTruckMP.Client.Synchronization", "StarTruckMP.Client.Patches", "StarTruckMP.Client.Components");
 
                 globals.Log("Executing script on the Unity main thread.");
-                CSharpScript.RunAsync(code, options, globals, typeof(ScriptGlobals)).GetAwaiter().GetResult();
+                var state = CSharpScript.RunAsync(code, options, globals, typeof(ScriptGlobals)).GetAwaiter().GetResult();
+                if (state.ReturnValue != null) globals.Log("=> " + state.ReturnValue);
                 OverlayManager.PostMessage("runcodeResponse", new RunCodeResponse { Status = 1, Logs = globals.Logs.ToArray() });
             }
             catch (Exception e)
@@ -88,6 +110,7 @@ public class RunCodeComponent : MonoBehaviour
             App.Log.LogError(e);
             OverlayManager.PostMessage("runcodeResponse", new { status = 0, logs = new List<string>() });
         }
+        return globals.Logs;
     }
     #endif
 

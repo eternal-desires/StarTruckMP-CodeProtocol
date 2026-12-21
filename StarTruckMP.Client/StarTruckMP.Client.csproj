@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
 
     <PropertyGroup>
         <TargetFramework>net6.0</TargetFramework>
@@ -68,10 +68,6 @@
             <HintPath>$(StarTruckBepInEx)\interop\UnityEngine.UIModule.dll</HintPath>
             <Private>False</Private>
         </Reference>
-        <Reference Include="XGamingRuntime">
-            <HintPath>$(StarTruckBepInEx)\interop\XGamingRuntime.dll</HintPath>
-            <Private>False</Private>
-        </Reference>
         <Reference Include="0Harmony">
             <HintPath>$(StarTruckBepInEx)\core\0Harmony.dll</HintPath>
             <Private>False</Private>
@@ -136,10 +132,34 @@
             <HintPath>$(StarTruckBepInEx)\interop\UnityEngine.TextRenderingModule.dll</HintPath>
             <Private>False</Private>
         </Reference>
+        <Reference Include="UnityEngine.IMGUIModule">
+            <HintPath>$(StarTruckBepInEx)\interop\UnityEngine.IMGUIModule.dll</HintPath>
+            <Private>False</Private>
+        </Reference>
+        <Reference Include="Unity.InputSystem">
+            <HintPath>$(StarTruckBepInEx)\interop\Unity.InputSystem.dll</HintPath>
+            <Private>False</Private>
+        </Reference>
         <Reference Include="UnityEngine.UI">
             <HintPath>$(StarTruckBepInEx)\interop\UnityEngine.UI.dll</HintPath>
             <Private>False</Private>
         </Reference>
+    </ItemGroup>
+
+    <!-- Xbox Game Pass (GDK) sign-in needs XGamingRuntime.dll, which only exists in the Xbox version's interop.
+         Point $(StarTruckBepInEx) at the Xbox install to build with it; otherwise the Steam-only code path is compiled. -->
+    <PropertyGroup Condition="Exists('$(StarTruckBepInEx)\interop\XGamingRuntime.dll')">
+        <DefineConstants>$(DefineConstants);XBOX_GDK</DefineConstants>
+    </PropertyGroup>
+    <ItemGroup Condition="Exists('$(StarTruckBepInEx)\interop\XGamingRuntime.dll')">
+        <Reference Include="XGamingRuntime">
+            <HintPath>$(StarTruckBepInEx)\interop\XGamingRuntime.dll</HintPath>
+            <Private>False</Private>
+        </Reference>
+    </ItemGroup>
+    <ItemGroup Condition="!Exists('$(StarTruckBepInEx)\interop\XGamingRuntime.dll')">
+        <Compile Remove="Authentication\XboxAuthManager.cs" />
+        <Compile Remove="Components\GdkTickerComponent.cs" />
     </ItemGroup>
 
     <ItemGroup>

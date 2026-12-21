@@ -56,7 +56,18 @@ public static class TruckFactory
         }
         truck.name = "PlayerTruck_Remote";
 
-        truckGo.AddComponent<TruckControllerComponent>();
+        // The prefab is an NPC truck: its AI would try to drive it along the traffic lanes and
+        // fight the network position. Keep only the visual parts (customiser, container slots).
+        StripAiComponents(truckGo);
+        StripByName(truckGo);
+
+        // No collisions with remote trucks for now (the server has no authority over physics).
+        var rigidbody = truckGo.GetComponent<Rigidbody>();
+        if (rigidbody != null) rigidbody.detectCollisions = false;
+        foreach (var collider in truckGo.GetComponentsInChildren<Collider>(true))
+            Object.Destroy(collider);
+
+        truckGo.AddComponent<RemoteTransformComponent>();
 
         return truckGo;
     }
@@ -88,7 +99,7 @@ public static class TruckFactory
         ReinitContainers(truck);
 
         // Add custom movement controller
-        truck.AddComponent<TruckControllerComponent>();
+        truck.AddComponent<RemoteTransformComponent>();
 
         // Disable collisions with truck
         SetTruckLayer(truck);
@@ -124,8 +135,11 @@ public static class TruckFactory
             foreach (var typeName in AIComponentTypes)
             {
                 var comp = t.GetComponent(typeName);
-                if (comp != null)
-                    Object.Destroy(comp);
+                if (comp == null) continue;
+                // Destroy() is deferred to the end of the frame: disable now so nothing runs in between.
+                var behaviour = comp.TryCast<Behaviour>();
+                if (behaviour != null) behaviour.enabled = false;
+                Object.Destroy(comp);
             }
         }
     }

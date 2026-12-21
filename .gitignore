@@ -400,3 +400,6 @@ FodyWeavers.xsd
 *.sln.iml
 
 /docs/server-hosting/StarTruckMP-server/
+# StarTruckMP: generated at build/run time
+StarTruckMP.Server/wwwroot/
+StarTruckMP.Server/server.json
