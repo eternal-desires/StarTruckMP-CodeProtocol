@@ -1,9 +1,9 @@
 ﻿# StarTruckMP
 Please report bugs & issues to the [Issues](https://github.com/pitermcflebor/StarTruckerMP/issues) tab.
 
-> [!CAUTION]
-> This is an early alpha build, expect bugs and crashes. 
-> This is **NOT** intended for production at this point.
+> [!IMPORTANT]
+This port of this mod was written in part by Claude Opus 5.5 and was supervised by me (eternity). This is being actively worked on and some features may not work as intended or be nonfunctional. 
+
 
 ## 🎮 Gamers
 For installation instructions check out the [Wiki](https://github.com/pitermcflebor/StarTruckMP/wiki/%F0%9F%8E%AE-Installation)
