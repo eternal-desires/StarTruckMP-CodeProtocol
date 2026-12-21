@@ -1,5 +1,5 @@
-﻿# StarTruckMP
-Please report bugs & issues to the [Issues](https://github.com/pitermcflebor/StarTruckerMP/issues) tab.
+﻿# StarTruckMP-Protocol
+Please report bugs & issues to the [Issues](https://github.com/eternal-desires/StarTruckMP-CodeProtocol/issues) tab.
 
 > [!IMPORTANT]
 This port of this mod was written in part by Claude Opus 5.5 and was supervised by me (eternity). This is being actively worked on and some features may not work as intended or be nonfunctional. 
