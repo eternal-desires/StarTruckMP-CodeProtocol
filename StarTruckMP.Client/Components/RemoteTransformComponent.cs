@@ -1,4 +1,5 @@
 using System;
+using Il2CppInterop.Runtime.Attributes;
 using StarTruckMP.Client.Synchronization;
 using UnityEngine;
 
@@ -16,6 +17,7 @@ namespace StarTruckMP.Client.Components;
 ///   The delay eases toward its target instead of jumping.
 /// - Everything runs in Update on real time (FrameClock), so remote players keep moving while the
 ///   local game is paused.
+/// - A character inside a truck is a child of that truck and its snapshots are places in it (<see cref="Local"/>).
 /// </summary>
 public class RemoteTransformComponent : MonoBehaviour
 {
@@ -31,6 +33,7 @@ public class RemoteTransformComponent : MonoBehaviour
     private const float MaxExtrapolation = 0.3f;   // seconds
     private const float TeleportDistance = 250f;   // metres; larger jumps (warps, respawns) snap
     private const float MinDelay = 0.05f, MaxDelay = 0.5f;
+    private const float History = 0.6f;            // seconds; the physics clock can be this far behind the picture
 
     private readonly Snapshot[] _buffer = new Snapshot[BufferSize];
     private int _count;           // number of valid snapshots, newest at index _count - 1
@@ -60,6 +63,37 @@ public class RemoteTransformComponent : MonoBehaviour
 
     /// <summary>Objects to show once the first position has been applied (hidden until then).</summary>
     public GameObject RevealOnFirstUpdate;
+
+    /// <summary>The snapshots are relative to the parent object instead of world space.</summary>
+    internal bool Local;
+
+    /// <summary>While this truck is towed it is shown behind the truck that pulls it.</summary>
+    internal Interaction.TowLink Tow
+    {
+        [HideFromIl2Cpp] get => _tow;
+        [HideFromIl2Cpp] set
+        {
+            if (_tow == value) return;
+            if (value == null && _count > 0)
+            {
+                // Its own snapshots continue from a slightly different spot: ease over to them.
+                Sample(FrameClock.Now - _delay, out var pos, out var rot, out _);
+                _easeOffset = _shownPos - pos;
+                _easeTurn = _shownRot * Quaternion.Inverse(rot);
+                _easeLeft = _easeOffset.sqrMagnitude < TeleportDistance * TeleportDistance ? EaseTime : 0f;
+            }
+            _tow = value;
+        }
+    }
+
+    /// <summary>Called right after the object was moved, for whatever has to stay in step with it.</summary>
+    internal Action Moved;
+
+    private const float EaseTime = 1.5f;
+    private Interaction.TowLink _tow;
+    private Vector3 _shownPos, _easeOffset;
+    private Quaternion _shownRot = Quaternion.identity, _easeTurn = Quaternion.identity;
+    private float _easeLeft;
 
     private void Awake()
     {
@@ -125,6 +159,16 @@ public class RemoteTransformComponent : MonoBehaviour
         }
     }
 
+    /// <summary>Forgets where the object was, for when its positions start to mean something else.</summary>
+    [HideFromIl2Cpp]
+    internal void Restart(bool local)
+    {
+        Local = local;
+        _count = 0;
+        _hasState = false;
+        _easeLeft = 0f;
+    }
+
     /// <summary>
     /// Maps the sender's sample time onto our clock. The offset tracks the fastest delivery seen
     /// (minimum of arrival - send), drifting up slowly so a lasting latency increase is followed;
@@ -153,54 +197,44 @@ public class RemoteTransformComponent : MonoBehaviour
 
     private void Update()
     {
-        if (_count == 0) return;
-
         // Ease the delay instead of jumping it: a jump would move the object back/forward in time.
         var frameDt = _lastUpdateTime > 0 ? (float)(FrameClock.Now - _lastUpdateTime) : 0f;
         _lastUpdateTime = FrameClock.Now;
+
+        if (_tow != null && _tow.TryGetTowedPose(FrameClock.Now, out var towPos, out var towRot, out _))
+        {
+            Apply(towPos, towRot);
+            Moved?.Invoke();
+            return;
+        }
+        if (_count == 0) return;
         _delay = Mathf.MoveTowards(_delay, _targetDelay, DelayAdjustRate * frameDt);
         var renderTime = FrameClock.Now - _delay;
-        Vector3 pos;
-        Quaternion rot;
-
-        ref var newest = ref _buffer[_count - 1];
-        if (_count == 1 || renderTime >= newest.Time)
-        {
-            var ahead = Mathf.Min((float)(renderTime - newest.Time), MaxExtrapolation);
-            pos = newest.WorldPos + newest.Vel * Mathf.Max(ahead, 0f);
-            rot = newest.Rot;
+        var used = Sample(renderTime, out var pos, out var rot, out _);
 #if DEBUG
-            DebugFramesExtrapolated++;
-#endif
-        }
-        else if (renderTime <= _buffer[0].Time)
-        {
-            pos = _buffer[0].WorldPos;
-            rot = _buffer[0].Rot;
-        }
-        else
-        {
-            var i = _count - 2;
-            while (i > 0 && _buffer[i].Time > renderTime) i--;
-            ref var a = ref _buffer[i];
-            ref var b = ref _buffer[i + 1];
-            var span = (float)(b.Time - a.Time);
-            var t = Mathf.Clamp01((float)(renderTime - a.Time) / span);
-            pos = Hermite(a.WorldPos, a.Vel * span, b.WorldPos, b.Vel * span, t);
-            rot = Quaternion.Slerp(a.Rot, b.Rot, t);
-#if DEBUG
-            DebugFramesInterpolated++;
+        if (used == _count - 1) DebugFramesExtrapolated++;
+        else if (used >= 0) DebugFramesInterpolated++;
 #endif
 
-            // Drop snapshots older than the pair in use.
-            if (i > 0)
-            {
-                Array.Copy(_buffer, i, _buffer, 0, _count - i);
-                _count -= i;
-            }
+        // Drop snapshots older than the pair in use, except for some history: the physics steps ask for
+        // moments well before this frame when the game runs them in bursts.
+        var drop = 0;
+        while (drop < Math.Min(used, _count - 2) && _buffer[drop + 1].Time < renderTime - History) drop++;
+        if (drop > 0)
+        {
+            Array.Copy(_buffer, drop, _buffer, 0, _count - drop);
+            _count -= drop;
         }
 
+        if (_easeLeft > 0f)
+        {
+            _easeLeft -= frameDt;
+            var share = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(_easeLeft / EaseTime));
+            pos += _easeOffset * share;
+            rot = Quaternion.Slerp(Quaternion.identity, _easeTurn, share) * rot;
+        }
         Apply(pos, rot);
+        Moved?.Invoke();
 
 #if DEBUG
         var frameTime = FrameClock.Now;
@@ -222,8 +256,71 @@ public class RemoteTransformComponent : MonoBehaviour
 #endif
     }
 
+    /// <summary>
+    /// The position and speed at a moment on the snapshots' time line. Returns the index of the snapshot before it:
+    /// the newest one when the position is extrapolated, -1 when the moment is older than all of them.
+    /// </summary>
+    [HideFromIl2Cpp]
+    private int Sample(double time, out Vector3 pos, out Quaternion rot, out Vector3 vel)
+    {
+        ref var newest = ref _buffer[_count - 1];
+        if (_count == 1 || time >= newest.Time)
+        {
+            var ahead = (float)(time - newest.Time);
+            pos = newest.WorldPos + newest.Vel * Mathf.Clamp(ahead, 0f, MaxExtrapolation);
+            rot = newest.Rot;
+            vel = ahead < MaxExtrapolation ? newest.Vel : Vector3.zero; // it waits there for the next packet
+            return _count - 1;
+        }
+
+        if (time <= _buffer[0].Time)
+        {
+            pos = _buffer[0].WorldPos;
+            rot = _buffer[0].Rot;
+            vel = Vector3.zero;
+            return -1;
+        }
+
+        var i = _count - 2;
+        while (i > 0 && _buffer[i].Time > time) i--;
+        ref var a = ref _buffer[i];
+        ref var b = ref _buffer[i + 1];
+        var span = (float)(b.Time - a.Time);
+        var t = Mathf.Clamp01((float)(time - a.Time) / span);
+        pos = Hermite(a.WorldPos, a.Vel * span, b.WorldPos, b.Vel * span, t);
+        rot = Quaternion.Slerp(a.Rot, b.Rot, t);
+        vel = Vector3.Lerp(a.Vel, b.Vel, t);
+        return i;
+    }
+
+    /// <summary>
+    /// Where the object is shown at the given local time (FrameClock seconds), in world space, and its speed
+    /// at that moment. False until the first position has arrived.
+    /// </summary>
+    [HideFromIl2Cpp]
+    internal bool TryGetPose(double localTime, out Vector3 worldPos, out Quaternion rot, out Vector3 velocity)
+    {
+        if (_tow != null && _tow.TryGetTowedPose(localTime, out worldPos, out rot, out velocity)) return true;
+        if (_count == 0)
+        {
+            worldPos = velocity = Vector3.zero;
+            rot = Quaternion.identity;
+            return false;
+        }
+        Sample(localTime - _delay, out worldPos, out rot, out velocity);
+        return true;
+    }
+
     private void Apply(Vector3 worldPos, Quaternion rot)
     {
+        _shownPos = worldPos;
+        _shownRot = rot;
+        if (Local)
+        {
+            transform.localPosition = worldPos;
+            transform.localRotation = rot;
+            return;
+        }
         var scenePos = NetCoords.ToScene(worldPos);
         transform.SetPositionAndRotation(scenePos, rot);
         if (_rb != null)

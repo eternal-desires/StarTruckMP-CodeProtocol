@@ -40,4 +40,13 @@ public class Player(int id)
     public string TrailerLivery { get; set; } = string.Empty;
     public string TrailerCargoTypeId { get; set; } = string.Empty;
     public StarTruckMP.Shared.Dto.ContainerDto[] Containers { get; set; } = [];
+
+    /// <summary>Whose truck this player is aboard, or -1.</summary>
+    public int Visiting { get; set; } = -1;
+    /// <summary>Whose truck this player's truck is pulling, or -1.</summary>
+    public int Towing { get; set; } = -1;
+    /// <summary>Whose truck is pulling this player's truck, or -1.</summary>
+    public int TowedBy { get; set; } = -1;
+    /// <summary>When this player last asked somebody something, for rate limiting.</summary>
+    public DateTime LastAsk { get; set; }
 }

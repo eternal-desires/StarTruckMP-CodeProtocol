@@ -217,6 +217,23 @@ internal static class HostedServer
         }
     }
 
+    /// <summary>
+    /// Writes the collision and ghost mode choices for the running server, which applies them
+    /// within a second and tells every player.
+    /// </summary>
+    public static void UpdateRules()
+    {
+        if (!IsRunning || !ushort.TryParse(Port, out var port)) return;
+        try
+        {
+            WriteSettings(port, App.HostMaxPlayers.Value);
+        }
+        catch (Exception ex)
+        {
+            App.Log.LogWarning("[Host] Could not change the server rules: " + ex.Message);
+        }
+    }
+
     private static void WriteSettings(ushort port, int maxPlayers)
     {
         var path = Path.Combine(DataDir, "server.json");
@@ -231,11 +248,14 @@ internal static class HostedServer
         }
 
         // The server matches property names case-insensitively; drop any old spelling first.
+        var ours = new[] { "Port", "MaxPlayers", "Collisions", "GhostMode" };
         foreach (var key in settings.Select(kvp => kvp.Key).ToList())
-            if (key.Equals("Port", StringComparison.OrdinalIgnoreCase) || key.Equals("MaxPlayers", StringComparison.OrdinalIgnoreCase))
+            if (ours.Contains(key, StringComparer.OrdinalIgnoreCase))
                 settings.Remove(key);
         settings["Port"] = port;
         settings["MaxPlayers"] = maxPlayers;
+        settings["Collisions"] = App.HostCollisions.Value;
+        settings["GhostMode"] = App.HostGhostMode.Value;
         File.WriteAllText(path, settings.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
     }
 

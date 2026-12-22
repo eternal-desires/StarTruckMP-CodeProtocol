@@ -140,6 +140,14 @@
             <HintPath>$(StarTruckBepInEx)\interop\Unity.InputSystem.dll</HintPath>
             <Private>False</Private>
         </Reference>
+        <Reference Include="Cinemachine">
+            <HintPath>$(StarTruckBepInEx)\interop\Cinemachine.dll</HintPath>
+            <Private>False</Private>
+        </Reference>
+        <Reference Include="ParadoxNotion">
+            <HintPath>$(StarTruckBepInEx)\interop\ParadoxNotion.dll</HintPath>
+            <Private>False</Private>
+        </Reference>
         <Reference Include="UnityEngine.UI">
             <HintPath>$(StarTruckBepInEx)\interop\UnityEngine.UI.dll</HintPath>
             <Private>False</Private>

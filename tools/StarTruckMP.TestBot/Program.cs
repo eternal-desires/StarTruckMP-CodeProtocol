@@ -8,6 +8,19 @@
 // cycle its cargo every 20 s: nothing, one trailer, the same trailer at 60% condition, then two trailers.
 // The bot's truck has a custom exterior (paint, colours, parts, plate "BOT-01"); BOT_EXTERIOR=cycle swaps it
 // with a second look every 30 s. It answers chat messages from players with "copy that: <message>".
+// BOT_CONTROL=<file>: instead of driving, the bot does what the file says (reread whenever it changes), to test
+// collisions and ghost mode. Lines: "pos x y z", "rot x y z w", "vel x y z" (world space, metres per second; it
+// drives on in a straight line), "stop <seconds>" (stands still after that time), "cargo id1,id2" ("cargo" = none),
+// "look 0" or "look 1" (which exterior it shows).
+//   Its character: "pose walk|seat|space|hidden own|lead|world x y z yaw" (in its own truck, in the followed player's
+//   truck or in world space), "pace <metres> <m/s>" (walks to and fro), "head <yaw> <pitch>", "hold <item id>".
+//   "tow x y z yaw [player]": keeps saying where the followed (or that) player's truck is behind it (after an accepted tow).
+// <file>.do: things to do once, whenever that file changes: "ask|accept|decline|end board|tow [player]",
+//   "auto board|tow" (says yes to every question from now on), "drop own|lead|world x y z <item id>[,<packed id>...]",
+//   "take <number>|last", "withdraw <number>|last", "chat <text>".
+// BOT_SECTOR=<scene name>: stays in that sector instead of following a player, so bots can meet without the game.
+// BOT_PROTOCOL=<n>: claims to be an older version, and then doesn't use anything newer.
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
@@ -35,6 +48,23 @@ var exteriorLook = 0;
 var nextExteriorSwap = 30.0;
 var cargoIds = (Environment.GetEnvironmentVariable("BOT_CARGO") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries);
 var cargoStep = -1;
+var controlFile = Environment.GetEnvironmentVariable("BOT_CONTROL");
+DateTime controlStamp = default, controlStart = default;
+V3 controlPos = default, controlVel = default;
+var controlRot = new Q { W = 1 };
+var controlStop = double.MaxValue;
+string? controlCargo = null;
+var protocol = ushort.Parse(Environment.GetEnvironmentVariable("BOT_PROTOCOL") ?? NetProtocol.CurrentVersion.ToString());
+DateTime doStamp = default;
+var clock = System.Diagnostics.Stopwatch.StartNew();
+PlayerPoseCmd? pose = null;
+float paceLength = 0, paceSpeed = 0, poseYaw = 0;
+DateTime poseStart = default;
+TowPositionCmd? tow = null;
+var autoAccept = new HashSet<RequestKind>();
+var itemIds = new List<int>();
+var poseCount = 0;
+var towCount = 0;
 
 var http = new HttpClient(new HttpClientHandler { ServerCertificateCustomValidationCallback = (_, _, _, _) => true });
 var auth = await (await http.PostAsJsonAsync($"https://{host}:{port}/api/auth/steam",
@@ -69,7 +99,7 @@ void Send<T>(T data, PacketType type, DeliveryMethod dm)
 listener.PeerConnectedEvent += p =>
 {
     Console.WriteLine("connected, sending hello");
-    Send(new ProtocolHelloCmd { ClientPublicKey = ClientKeyExchange.ExportPublicKeyBytes(ecdh), Name = botName }, PacketType.ProtocolHello, DeliveryMethod.ReliableOrdered);
+    Send(new ProtocolHelloCmd { ProtocolVersion = protocol, ClientPublicKey = ClientKeyExchange.ExportPublicKeyBytes(ecdh), Name = botName }, PacketType.ProtocolHello, DeliveryMethod.ReliableOrdered);
 };
 listener.PeerDisconnectedEvent += (p, i) => Console.WriteLine("disconnected: " + i.Reason);
 listener.NetworkReceiveEvent += (peer, reader, ch, dm) =>
@@ -79,7 +109,8 @@ listener.NetworkReceiveEvent += (peer, reader, ch, dm) =>
     reader.Recycle();
     if (type == PacketType.EncryptedPayload)
     {
-        var plain = cipher!.Decrypt(raw);
+        if (cipher is null) return; // a position can overtake the welcome; the game drops these too
+        var plain = cipher.Decrypt(raw);
         type = (PacketType)plain[0];
         raw = plain[1..];
     }
@@ -99,7 +130,7 @@ listener.NetworkReceiveEvent += (peer, reader, ch, dm) =>
             break;
         case PacketType.UpdateSector:
             var us = raw.Deserialize<UpdateSectorDto>();
-            if (us.NetId == targetId) { sector = us.Sector; JoinSector(); }
+            if (us.NetId == targetId && us.Sector != sector) { sector = us.Sector; joined = false; JoinSector(); }
             break;
         case PacketType.UpdatePosition:
             var up = raw.Deserialize<UpdatePositionDto>();
@@ -116,6 +147,29 @@ listener.NetworkReceiveEvent += (peer, reader, ch, dm) =>
                 anchor ??= up.Position;
                 lead = up.Position; leadVel = up.Velocity; leadRot = up.Rotation; leadTime = DateTime.UtcNow;
             }
+            break;
+        case PacketType.ServerRules:
+            var rules = raw.Deserialize<ServerRulesDto>();
+            Console.WriteLine($"rules: collisions={rules.Collisions} ghostMode={rules.GhostMode}");
+            break;
+        case PacketType.PlayerPose:
+            var pp = raw.Deserialize<PlayerPoseDto>();
+            if (++poseCount % 40 == 1)
+                Console.WriteLine($"pose of {pp.NetId}: {pp.Pose.State} in {pp.Pose.Vehicle} at {Fmt(pp.Pose.Position)} vel {Fmt(pp.Pose.Velocity)} look {pp.Pose.LookYaw:F0}/{pp.Pose.LookPitch:F0} holds '{pp.Pose.HeldItem}'");
+            break;
+        case PacketType.TowPosition:
+            var tp = raw.Deserialize<TowPositionDto>();
+            if (++towCount % 40 == 1) Console.WriteLine($"{tp.Tower} tows {tp.Position.Target} at {Fmt(tp.Position.Position)}");
+            break;
+        case PacketType.PlayerRequest:
+            var pr = raw.Deserialize<PlayerRequestDto>();
+            Console.WriteLine($"request: {pr.Action} {pr.Kind} from {pr.From}");
+            if (pr.Action == RequestAction.Ask && autoAccept.Contains(pr.Kind)) Request(pr.Kind, RequestAction.Accept, pr.From);
+            break;
+        case PacketType.SharedItem:
+            var si = raw.Deserialize<SharedItemDto>();
+            if (si.Event == ItemEvent.Added) itemIds.Add(si.ItemId);
+            Console.WriteLine($"item {si.ItemId} {si.Event} by {si.By} owner {si.Owner} {(si.Place is { } sp ? $"in {sp.Vehicle} at {Fmt(sp.Position)} vel {Fmt(sp.Velocity)}" : "")} {(si.Item is { } it ? Describe(it) : "")}");
             break;
         case PacketType.Chat:
             var chat = raw.Deserialize<ChatDto>();
@@ -141,11 +195,149 @@ void Seen(int id, string? sec, V3 truckPos)
 
 void JoinSector()
 {
+    sector = Environment.GetEnvironmentVariable("BOT_SECTOR") ?? sector;
     if (string.IsNullOrEmpty(sector) || joined) return;
     joined = true;
     Send(new UpdateSectorCmd { Sector = sector }, PacketType.UpdateSector, DeliveryMethod.ReliableOrdered);
     SendExterior(0);
     Console.WriteLine($"joined sector {sector}");
+}
+
+void Request(RequestKind kind, RequestAction action, int target)
+{
+    Send(new PlayerRequestCmd { Kind = kind, Action = action, Target = target }, PacketType.PlayerRequest, DeliveryMethod.ReliableOrdered);
+    Console.WriteLine($"-> {action} {kind} to {target}");
+}
+
+int Vehicle(string name) => name switch { "own" => netId, "lead" => targetId ?? -1, _ => -1 };
+
+void ReadActions()
+{
+    var file = controlFile + ".do";
+    var stamp = File.Exists(file) ? File.GetLastWriteTimeUtc(file) : default;
+    if (stamp == doStamp || stamp == default) return;
+    string[] lines;
+    try { lines = File.ReadAllLines(file); }
+    catch (IOException) { return; }
+    doStamp = stamp;
+    foreach (var line in lines)
+    {
+        var p = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (p.Length < 2) continue;
+        float F(int i) => float.Parse(p[i], CultureInfo.InvariantCulture);
+        RequestKind Kind() => p[1] == "tow" ? RequestKind.Tow : RequestKind.Board;
+        int Other() => p.Length > 2 ? int.Parse(p[2]) : targetId ?? -1;
+        int Number() => p[1] == "last" ? itemIds.LastOrDefault() : int.Parse(p[1]);
+        Console.WriteLine($"do: {line}");
+        switch (p[0])
+        {
+            case "ask": Request(Kind(), RequestAction.Ask, Other()); break;
+            case "accept": Request(Kind(), RequestAction.Accept, Other()); break;
+            case "decline": Request(Kind(), RequestAction.Decline, Other()); break;
+            case "end": Request(Kind(), RequestAction.End, Other()); break;
+            case "auto": autoAccept.Add(Kind()); break;
+            case "chat": Send(new ChatCmd { Text = string.Join(' ', p[1..]) }, PacketType.Chat, DeliveryMethod.ReliableOrdered); break;
+            case "take": Send(new SharedItemCmd { Action = ItemAction.Take, ItemId = Number() }, PacketType.SharedItem, DeliveryMethod.ReliableOrdered); break;
+            case "withdraw": Send(new SharedItemCmd { Action = ItemAction.Withdraw, ItemId = Number() }, PacketType.SharedItem, DeliveryMethod.ReliableOrdered); break;
+            case "drop":
+                var ids = p[5].Split(',');
+                Send(new SharedItemCmd
+                {
+                    Action = ItemAction.Drop, Key = 1000 + itemIds.Count,
+                    Place = new ItemPlaceDto { Vehicle = Vehicle(p[1]), Position = new V3 { X = F(2), Y = F(3), Z = F(4) }, Rotation = new Q { W = 1 } },
+                    Item = new ItemDto
+                    {
+                        Id = ids[0], HitPoints = -1, PowerPoints = -1, FillAmount = -1, UsesLeft = -1, Temperature = float.NaN,
+                        Contents = ids.Skip(1).Select((id, n) => new PackedItemDto { Cells = [n], Item = new ItemDto { Id = id, HitPoints = -1, PowerPoints = -1, FillAmount = -1, UsesLeft = -1, Temperature = float.NaN } }).ToArray()
+                    }
+                }, PacketType.SharedItem, DeliveryMethod.ReliableOrdered);
+                break;
+        }
+    }
+}
+
+void SendPose(DateTime now)
+{
+    if (protocol < NetProtocol.InteractionVersion) return;
+    if (tow is not null)
+    {
+        tow.Time = clock.Elapsed.TotalSeconds;
+        Send(tow, PacketType.TowPosition, DeliveryMethod.Unreliable);
+    }
+    if (pose is null) return;
+    var yaw = poseYaw * MathF.PI / 180f;
+    var at = pose.Position;
+    var vel = new V3();
+    if (paceLength > 0)
+    {
+        var way = (float)(now - poseStart).TotalSeconds * paceSpeed % (2 * paceLength);
+        var back = way > paceLength;
+        var along = back ? 2 * paceLength - way : way;
+        at = new V3 { X = at.X + MathF.Sin(yaw) * along, Y = at.Y, Z = at.Z + MathF.Cos(yaw) * along };
+        var v = back ? -paceSpeed : paceSpeed;
+        vel = new V3 { X = MathF.Sin(yaw) * v, Z = MathF.Cos(yaw) * v };
+        if (back) yaw += MathF.PI;
+    }
+    Send(new PlayerPoseCmd
+    {
+        Time = clock.Elapsed.TotalSeconds, State = pose.State, Vehicle = pose.Vehicle, Position = at, Velocity = vel,
+        Rotation = new Q { Y = MathF.Sin(yaw / 2), W = MathF.Cos(yaw / 2) }, LookYaw = pose.LookYaw, LookPitch = pose.LookPitch, HeldItem = pose.HeldItem
+    }, PacketType.PlayerPose, DeliveryMethod.Unreliable);
+}
+
+void ReadControl(DateTime now)
+{
+    var stamp = File.Exists(controlFile) ? File.GetLastWriteTimeUtc(controlFile!) : default;
+    if (stamp == controlStamp || stamp == default) return;
+    string[] lines;
+    try { lines = File.ReadAllLines(controlFile!); }
+    catch (IOException) { return; } // still being written, try again on the next pass
+    controlStamp = stamp;
+    controlVel = default;
+    controlRot = new Q { W = 1 };
+    controlStop = double.MaxValue;
+    pose = null;
+    tow = null;
+    paceLength = 0;
+    foreach (var line in lines)
+    {
+        var p = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (p.Length == 0) continue;
+        float F(int i) => float.Parse(p[i], CultureInfo.InvariantCulture);
+        switch (p[0])
+        {
+            case "pos": controlPos = new V3 { X = F(1), Y = F(2), Z = F(3) }; controlStart = now; break;
+            case "vel": controlVel = new V3 { X = F(1), Y = F(2), Z = F(3) }; break;
+            case "rot": controlRot = new Q { X = F(1), Y = F(2), Z = F(3), W = F(4) }; break;
+            case "stop": controlStop = F(1); break;
+            case "pose":
+                pose = new PlayerPoseCmd
+                {
+                    State = p[1] switch { "walk" => PoseState.Walking, "seat" => PoseState.Seated, "space" => PoseState.SpaceWalk, _ => PoseState.Hidden },
+                    Vehicle = Vehicle(p[2]), Position = new V3 { X = F(3), Y = F(4), Z = F(5) }
+                };
+                poseYaw = F(6);
+                poseStart = now;
+                break;
+            case "pace": paceLength = F(1); paceSpeed = F(2); break;
+            case "head": pose!.LookYaw = F(1); pose.LookPitch = F(2); break;
+            case "hold": pose!.HeldItem = p.Length > 1 ? p[1] : ""; break;
+            case "tow":
+                var towYaw = F(4) * MathF.PI / 360f;
+                tow = new TowPositionCmd { Target = p.Length > 5 ? int.Parse(p[5]) : targetId ?? -1, Position = new V3 { X = F(1), Y = F(2), Z = F(3) }, Rotation = new Q { Y = MathF.Sin(towYaw), W = MathF.Cos(towYaw) } };
+                break;
+            case "look": SendExterior((int)F(1)); break;
+            case "cargo":
+                var ids = p.Length > 1 ? p[1] : "";
+                if (ids == controlCargo) break;
+                controlCargo = ids;
+                var boxes = ids.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(id => new ContainerDto { CargoTypeId = id }).ToArray();
+                Send(new UpdateTrailerCmd { TrailerCount = boxes.Length, CargoTypeId = boxes.FirstOrDefault()?.CargoTypeId, Containers = boxes },
+                    PacketType.UpdateTrailer, DeliveryMethod.ReliableOrdered);
+                break;
+        }
+    }
+    Console.WriteLine($"control: {string.Join(" | ", lines)}");
 }
 
 void SendExterior(int look)
@@ -156,14 +348,16 @@ void SendExterior(int look)
             LiveryId = "StarTruck_Basic_10", Material = "metallic",
             Colors = [0xC0392B, 0x1F3A93, 0xF5F5F1, 0xC0392B, 0x1F3A93, 0x222222],
             HoodOrnament = "HoodOrnament_05", HoodGrill = "HoodGrill_07", HoodSensors = "HoodSensors_04",
-            Exhausts = "Exhausts_05", LicensePlate = "LicensePlate_03", LicensePlateLabel = "BOT-01", WindscreenDecal = "Windscreen_Decal_03"
+            Exhausts = "Exhausts_05", LicensePlate = "LicensePlate_03", LicensePlateLabel = "BOT-01", WindscreenDecal = "Windscreen_Decal_03",
+            SpaceSuit = "SpaceSuit_05"
         }
         : new ExteriorDto
         {
             LiveryId = "StarTruck_Basic_04", Material = "metallic",
             Colors = [0x2ECC71, 0xF1C40F, 0x2ECC71, 0x2ECC71, 0xF1C40F, 0x111111],
             HoodOrnament = "HoodOrnament_09", HoodGrill = "HoodGrill_02", HoodSensors = "HoodSensors_08",
-            Exhausts = "Exhausts_10", LicensePlate = "LicensePlate_20", LicensePlateLabel = "BOT-02", WindscreenDecal = ""
+            Exhausts = "Exhausts_10", LicensePlate = "LicensePlate_20", LicensePlateLabel = "BOT-02", WindscreenDecal = "",
+            SpaceSuit = "SpaceSuit_23"
         };
     Send(new UpdateLiveryCmd { Livery = e.LiveryId, Exterior = e }, PacketType.UpdateLivery, DeliveryMethod.ReliableOrdered);
     Console.WriteLine($"exterior look {look}: {e.LiveryId} plate {e.LicensePlateLabel}");
@@ -173,7 +367,6 @@ client.Start();
 server = client.Connect(new IPEndPoint(IPAddress.Parse(host), port), new ProtocolAuthenticateCmd { Token = auth!.Token! }.Serialize(PacketType.ProtocolAuthenticate));
 
 var start = DateTime.UtcNow;
-var clock = System.Diagnostics.Stopwatch.StartNew();
 var last = DateTime.UtcNow;
 double angle = 0;
 int sent = 0;
@@ -201,6 +394,27 @@ while ((DateTime.UtcNow - start).TotalSeconds < seconds)
         Console.WriteLine($"cargo: {containers.Length} trailer(s)");
     }
     if (hop && hopState == 1 && elapsed > 25) { hopState = 2; Send(new UpdateSectorCmd { Sector = sector }, PacketType.UpdateSector, DeliveryMethod.ReliableOrdered); Console.WriteLine("hopped back to " + sector); }
+    if (joined && controlFile is not null)
+    {
+        ReadControl(now);
+        ReadActions();
+        if (controlStart != default && (now - last).TotalMilliseconds >= 50)
+        {
+            last = now;
+            var t = (now - controlStart).TotalSeconds;
+            var moving = t < controlStop;
+            var s = (float)Math.Min(t, controlStop);
+            Send(new UpdatePositionCmd
+            {
+                Position = new V3 { X = controlPos.X + controlVel.X * s, Y = controlPos.Y + controlVel.Y * s, Z = controlPos.Z + controlVel.Z * s },
+                Rotation = controlRot, Velocity = moving ? controlVel : new V3(), AngVel = new V3(), IsTruck = true, InSeat = true,
+                Time = clock.Elapsed.TotalSeconds
+            }, PacketType.UpdatePosition, DeliveryMethod.Unreliable);
+            SendPose(now);
+        }
+        Thread.Sleep(5);
+        continue;
+    }
     if (joined && anchor is { } a && (now - last).TotalMilliseconds >= 50)
     {
         var dt = (now - last).TotalSeconds;
@@ -245,5 +459,6 @@ while ((DateTime.UtcNow - start).TotalSeconds < seconds)
 client.Stop();
 Console.WriteLine("done");
 
+static string Describe(ItemDto i) => $"{i.Id} hp{i.HitPoints} pp{i.PowerPoints} fill{i.FillAmount} uses{i.UsesLeft}" + (i.Contents.Length > 0 ? $" [{string.Join(", ", i.Contents.Select(c => $"{Describe(c.Item)} @{string.Join("+", c.Cells)}"))}]" : "");
 static string Fmt(V3 v) => $"({v.X:F1}, {v.Y:F1}, {v.Z:F1})";
 static System.Text.Json.JsonSerializerOptions JsonOptions() => new() { PropertyNameCaseInsensitive = true };

@@ -23,8 +23,12 @@ public class Network
     public static event Action<int> OnPlayerDisconnected;
     public static event Action<UpdateTrailerDto> OnTrailerUpdate;
     public static event Action<VoiceDto> OnVoiceReceived;
-    /// <summary>A player's display name (net id, name), from the server's player snapshot.</summary>
-    public static event Action<int, string> OnPlayerInfo;
+    /// <summary>Who a player is and which protocol their mod speaks, from the server's player snapshot.</summary>
+    public static event Action<PlayerSnapshotDto> OnPlayerInfo;
+    public static event Action<PlayerPoseDto> OnPlayerPose;
+    public static event Action<PlayerRequestDto> OnPlayerRequest;
+    public static event Action<SharedItemDto> OnSharedItem;
+    public static event Action<TowPositionDto> OnTowPosition;
     /// <summary>A chat line from a player or the server (network thread).</summary>
     public static event Action<ChatDto> OnChat;
 
@@ -65,8 +69,12 @@ public class Network
             var deliveryMethod = packetType switch
             {
                 PacketType.UpdatePosition => DeliveryMethod.Unreliable,
+                PacketType.PlayerPose     => DeliveryMethod.Unreliable,
+                PacketType.TowPosition    => DeliveryMethod.Unreliable,
                 PacketType.ProtocolHello  => DeliveryMethod.ReliableOrdered,
                 PacketType.Chat           => DeliveryMethod.ReliableOrdered,
+                PacketType.PlayerRequest  => DeliveryMethod.ReliableOrdered,
+                PacketType.SharedItem     => DeliveryMethod.ReliableOrdered,
                 _                         => DeliveryMethod.ReliableSequenced
             };
 
@@ -77,7 +85,7 @@ public class Network
                 ? serialized
                 : BuildEncryptedPacket(serialized), deliveryMethod);
 
-            if (packetType != PacketType.UpdatePosition)
+            if (packetType is not (PacketType.UpdatePosition or PacketType.PlayerPose or PacketType.TowPosition or PacketType.SharedItem))
                 App.Log.LogInfo($"Packet:{packetType} out {serialized.Length} bytes");
         }
         catch (Exception e)
@@ -326,7 +334,7 @@ public class Network
                 !_handshakeCompleted)
                 return;
 
-            if (packetType is not PacketType.UpdatePosition and not PacketType.Voice)
+            if (packetType is not (PacketType.UpdatePosition or PacketType.PlayerPose or PacketType.TowPosition or PacketType.SharedItem or PacketType.Voice))
                 App.Log.LogInfo($"Packet:{packetType} in {raw.Length} bytes");
             
             switch (packetType)
@@ -335,8 +343,20 @@ public class Network
                 case PacketType.UpdatePosition:
                     HandlePositionUpdate(raw.Deserialize<UpdatePositionDto>());
                     break;
+                case PacketType.PlayerPose:
+                    OnPlayerPose?.Invoke(raw.Deserialize<PlayerPoseDto>());
+                    break;
+                case PacketType.TowPosition:
+                    OnTowPosition?.Invoke(raw.Deserialize<TowPositionDto>());
+                    break;
                 case PacketType.Voice:
                     HandleVoice(raw);
+                    break;
+                case PacketType.SharedItem:
+                    OnSharedItem?.Invoke(raw.Deserialize<SharedItemDto>());
+                    break;
+                case PacketType.PlayerRequest:
+                    OnPlayerRequest?.Invoke(raw.Deserialize<PlayerRequestDto>());
                     break;
                 case PacketType.UpdateTrailer:
                     HandleTrailerUpdate(raw.Deserialize<UpdateTrailerDto>());
@@ -364,6 +384,9 @@ public class Network
                     break;
                 case PacketType.Chat:
                     OnChat?.Invoke(raw.Deserialize<ChatDto>());
+                    break;
+                case PacketType.ServerRules:
+                    ServerRules.Apply(raw.Deserialize<ServerRulesDto>());
                     break;
                 default:
                     App.Log.LogError($"Received not handled packet type {packetType}");
@@ -400,7 +423,7 @@ public class Network
             return;
         }
 
-        OnPlayerInfo?.Invoke(snapshot.NetId, snapshot.Name);
+        OnPlayerInfo?.Invoke(snapshot);
 
         OnPlayerSectorUpdate?.Invoke(new UpdateSectorDto
         {
@@ -528,6 +551,7 @@ public class Network
         _lastDisconnectWasRejection = disconnectInfo.Reason == DisconnectReason.ConnectionRejected;
         _handshakeCompleted = false;
         _netId = -1;
+        ServerRules.Reset();
         OnDisconnected?.Invoke();
     }
 

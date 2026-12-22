@@ -14,6 +14,38 @@ For installation instructions check out the [Wiki](https://github.com/pitermcfle
 
 https://github.com/user-attachments/assets/3bb23b56-a32f-426d-af84-c9c058741ef4
 
+## 🤝 "Open Airlock" update (protocol 7)
+
+One key does it all: **J** (`ActionKey`). When there is something to do, a line at the bottom of the screen says what it does. Questions from other players are answered with **Y** or **N** (`AcceptKey`, `DeclineKey`).
+
+- **Visit other trucks**: float up to another truck's hatch, press J and wait for the driver to let you in. You go through the airlock and can walk around in the cabin while they drive. J in the airlock takes you back out, with the speed of their truck. Hosts can send visitors back in the Players tab.
+- **Tow other trucks**: from the driver's seat, with another truck within about 55 m behind you, J asks to take it on your maglock. It hangs behind you like a trailer until one of you presses J again, docks, or warps. Both trucks have to be undocked and without trailers. The towed player can walk around in the meantime.
+- **Trade loose cargo**: what you drop in space can be seen and picked up by everyone in the sector. While someone is aboard, the same goes for what lies around in that truck. Boxes keep their contents, and items keep their condition, charge and fill level. Whoever picks an item up owns it: it leaves the other player's game and save. If two players grab the same item, the first one gets it. Story items are never shared, and salvage only after someone has picked it up and dropped it.
+- **Animated characters**: other players are now shown in their own suit, walking, floating or sitting at the wheel, looking where they look, with the item they carry in their hand.
+- **Permissions**: the Players tab has "Visitors in your truck" and "Others towing your truck": Ask me (the default), Always or Never.
+
+A visit or tow ends when either player warps or leaves the server; a visitor is then put back in the driver's seat of their own truck. Items that belong to someone else never end up in your save.
+
+Known limits: all trucks have the same cabin layout, so aboard another truck you see your own cabin's interior rather than the host's decoration and controls, and you can't drive it. Stowed items (in racks, slots and sockets) aren't shared, only loose ones.
+
+Update the server first or together with the clients. Protocol 5 and 6 clients can still join; they see the old figure and don't get visits, tows or trading.
+
+## 🔒 "Iron Manifest" update (protocol 6)
+
+- **Security**: MessagePack, the library that reads all network data, goes from 3.1.4 to 3.1.13. That closes 13 known security issues (3 of them rated high), most of which let bad data crash or overload a server or game.
+- **Fixed**: crash damage was random. The same 15 m/s head-on crash could take anything from 1% to over 80% of the hull, because another truck's solid body could move several times faster than the truck itself for a moment, mostly when the game stuttered. It now moves at the speed the other player reports: that crash takes about 20-30%, a head-on at 40 m/s about 50-65%. Trailers are steered the same way.
+
+It plays together with "Phantom Fender" and "Chrome Chatter". Each game works out the damage of its own truck, so every player needs the update to get the crash fix.
+
+## 👻 "Phantom Fender" update (protocol 6)
+
+- **Truck collisions**, chosen by the server (off by default): with collisions on, trucks and trailers can hit each other, with the push and hull damage you get from hitting something as heavy as your own truck. Each game works out the crash for its own truck, so with a slow connection the two players may see a hit slightly differently. A truck only turns solid once it is clear of yours, so nobody gets thrown aside by someone who appears on top of them, and a docked truck can't be hit.
+- **Ghost mode**, chosen by the server (on by default): near a collection zone, drop-off zone or docking bay, another truck that comes within about 25 m of yours turns into a see-through ghost you can drive through, and turns solid again once you are apart. With collisions off, ghosts are only a look.
+- **Changing the rules**: hosts have both switches in the F1 menu. Dedicated servers have `Collisions` and `GhostMode` in `server.json`. Both can be changed while the server is running; players get the new rules at once and a chat message says what changed.
+- **Fixed**: other players' trailers were solid even though trucks weren't: they could push your truck, and got caught on stations.
+
+Update the server first or together with the clients. Protocol 5 ("Chrome Chatter") clients can still join a protocol 6 server; they just don't get collisions or ghost mode.
+
 ## 🚚 "Chrome Chatter" update (protocol 5)
 
 - **Text chat**: press **T** in a save while connected (`ChatKey` in the config). Enter sends, Esc cancels. Messages stay on screen for a few seconds; joins and leaves are announced. The server limits each player to 5 messages every 5 seconds and 200 characters per message.
@@ -40,7 +72,7 @@ While the menu is open the game doesn't receive your keyboard and mouse, so you 
 ## 🔧 December 2026 update (protocol 3)
 
 Rebuilt and tested against the current Steam build of Star Trucker (build 26864670, Unity 2021.3.44)
-with BepInEx 6.0.0-be.794. **Clients and server must be updated together**: each protocol (5 is the current one, see above) is not compatible with older builds.
+with BepInEx 6.0.0-be.794. **Clients and server must be updated together**: each protocol up to 5 is not compatible with older builds (7 is the current one, see above).
 
 - Positions are sent in floating-origin world space. Before, trucks appeared in the wrong place once a player's floating origin shifted.
 - Remote trucks and suits are interpolated between snapshots (Hermite, adaptive jitter buffer, sender timestamps on a real-time clock). Before, trucks used a physics lerp that lagged, stuttered, and froze while your own game was paused, and suits teleported on every packet.
@@ -50,7 +82,7 @@ with BepInEx 6.0.0-be.794. **Clients and server must be updated together**: each
 - The client reconnects automatically, re-authenticating if the server restarted. Server addresses can be host names.
 - The cargo type of a hitched trailer is resolved exactly (several cargo types share a display name).
 - Xbox (GDK) sign-in is compiled only when `XGamingRuntime.dll` exists in the interop folder you build against, so the mod builds against the Steam version.
-- `tools/StarTruckMP.TestBot`: a headless fake player for testing with one copy of the game (see the comment at the top of its `Program.cs`).
+- `tools/StarTruckMP.TestBot`: a headless fake player for testing with one copy of the game (see the comment at the top of its `Program.cs`). With `BOT_CONTROL` it goes exactly where a text file tells it to, for testing collisions, ghost mode, visits, tows and trading.
 
 ## 🌐 Server Hosting
 

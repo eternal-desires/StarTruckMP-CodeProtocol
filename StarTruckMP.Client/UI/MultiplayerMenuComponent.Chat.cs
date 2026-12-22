@@ -61,6 +61,9 @@ public partial class MultiplayerMenuComponent
         App.Log.LogInfo(dto.System ? $"[Chat] {dto.Text}" : $"[Chat] {dto.Name}: {dto.Text}");
     }
 
+    /// <summary>Tells the player something, in the chat and only on their screen.</summary>
+    internal void AddNotice(string text) => AddChatLine(new ChatDto { System = true, Text = text });
+
     /// <summary>Players can't style their messages: a zero-width space breaks every rich text tag.</summary>
     private static string Escape(string text) => (text ?? "").Replace("<", "<\u200B");
 

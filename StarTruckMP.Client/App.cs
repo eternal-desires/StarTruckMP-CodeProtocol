@@ -1,6 +1,7 @@
 ﻿using System.Text.Json;
 using BepInEx.Configuration;
 using BepInEx.Logging;
+using StarTruckMP.Client.Interaction;
 using UnityEngine;
 
 namespace StarTruckMP.Client;
@@ -23,6 +24,13 @@ public static class App
     public static ConfigEntry<float> UiScale;
     public static ConfigEntry<string> HostPort;
     public static ConfigEntry<int> HostMaxPlayers;
+    public static ConfigEntry<bool> HostCollisions;
+    public static ConfigEntry<bool> HostGhostMode;
+    public static ConfigEntry<KeyCode> ActionKey;
+    public static ConfigEntry<KeyCode> AcceptKey;
+    public static ConfigEntry<KeyCode> DeclineKey;
+    public static ConfigEntry<Answer> Visitors;
+    public static ConfigEntry<Answer> TowRequests;
     public static ConfigFile Config;
 
     public static void Configure(ConfigFile config)
@@ -43,6 +51,13 @@ public static class App
         UiScale = config.Bind("Interface", "UiScale", 1f, "Size of the multiplayer menu and name tags (1 = sized for the screen height).");
         HostPort = config.Bind("Hosting", "Port", "7777", "Port used when you host a server from the menu (TCP and UDP).");
         HostMaxPlayers = config.Bind("Hosting", "MaxPlayers", 8, "Player limit when you host a server from the menu.");
+        HostCollisions = config.Bind("Hosting", "Collisions", false, "Other players' trucks and trailers are solid on servers you host from the menu.");
+        HostGhostMode = config.Bind("Hosting", "GhostMode", true, "On servers you host from the menu, trucks that crowd a cargo zone or docking bay turn see-through and can't be hit.");
+        ActionKey = config.Bind("Interaction", "ActionKey", KeyCode.J, "Key for everything you do with other players: ask to come aboard, leave their truck, take a truck in tow, let go of it. The screen says what it does at the moment.");
+        AcceptKey = config.Bind("Interaction", "AcceptKey", KeyCode.Y, "Key that says yes when another player asks something.");
+        DeclineKey = config.Bind("Interaction", "DeclineKey", KeyCode.N, "Key that says no when another player asks something.");
+        Visitors = config.Bind("Interaction", "Visitors", Answer.Ask, "What happens when a player wants to come aboard your truck.");
+        TowRequests = config.Bind("Interaction", "TowRequests", Answer.Ask, "What happens when a player wants to take your truck in tow.");
         Config = config;
     }
 

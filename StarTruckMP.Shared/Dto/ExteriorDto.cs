@@ -3,7 +3,7 @@
 namespace StarTruckMP.Shared.Dto;
 
 /// <summary>
-/// How a player's truck looks from outside: the game's CustomizationStateData exterior fields.
+/// How a player's truck and suit look from outside: the game's CustomizationStateData exterior fields.
 /// Ids are keys of the game's customization catalogue; empty means "keep the default".
 /// </summary>
 [MessagePackObject]
@@ -21,4 +21,6 @@ public class ExteriorDto
     [Key(7)] public string LicensePlate { get; set; } = string.Empty;
     [Key(8)] public string LicensePlateLabel { get; set; } = string.Empty;
     [Key(9)] public string WindscreenDecal { get; set; } = string.Empty;
+    /// <summary>The space suit, which is also what the player looks like (protocol 7+).</summary>
+    [Key(10)] public string SpaceSuit { get; set; } = string.Empty;
 }

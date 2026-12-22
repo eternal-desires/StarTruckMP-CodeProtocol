@@ -15,6 +15,11 @@
         UpdateTrailer,
         Voice,
         EncryptedPayload,
-        Chat
+        Chat,
+        ServerRules,
+        PlayerPose,
+        PlayerRequest,
+        SharedItem,
+        TowPosition
     }
 }

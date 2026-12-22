@@ -4,6 +4,7 @@ using System.Linq;
 using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using StarTruckMP.Client.Components;
 using StarTruckMP.Client.Http;
+using StarTruckMP.Client.Interaction;
 using StarTruckMP.Client.Synchronization;
 using StarTruckMP.Shared.Dto;
 using UnityEngine;
@@ -40,11 +41,12 @@ public partial class MultiplayerMenuComponent : MonoBehaviour
     private readonly Dictionary<string, string> _cargoNames = new();
 
     private bool _stylesReady;
-    private GUIStyle _window, _title, _label, _small, _muted, _error, _good, _header, _tag, _tagShadow, _tabOn, _tabOff, _field, _button, _hud, _toggle;
+    private GUIStyle _window, _title, _label, _small, _muted, _error, _good, _header, _tag, _tagShadow, _hint, _hintKeys, _tabOn, _tabOff, _field, _button, _hud, _toggle;
     private Texture2D _windowTex, _tabOnTex, _tabOffTex, _fieldTex, _buttonTex, _buttonHoverTex;
 
     internal static MultiplayerMenuComponent Instance { get; private set; }
     internal bool IsOpen => _open;
+    internal bool IsUsingKeyboard => _open || _chatOpen;
 
     private void Awake()
     {
@@ -164,8 +166,37 @@ public partial class MultiplayerMenuComponent : MonoBehaviour
 
         DrawChat(virtualWidth, virtualHeight);
 
+        if (GameEventsComponent.InWorld)
+            DrawInteractions(virtualWidth, virtualHeight);
+
         if (_open)
             DrawMenu(virtualWidth, virtualHeight);
+    }
+
+    /// <summary>Bottom centre: a question from another player, and what the action key does here.</summary>
+    private void DrawInteractions(float virtualWidth, float virtualHeight)
+    {
+        var interactions = NetworkEventsComponent.Instance?.Interactions;
+        if (interactions == null || !Network.IsConnected) return;
+        var y = virtualHeight - 150f;
+
+        if (interactions.Hint is { } hint)
+        {
+            var size = _hint.CalcSize(new GUIContent(hint));
+            var rect = new Rect((virtualWidth - size.x) / 2f - 14f, y, size.x + 28f, 34f);
+            GUI.Box(rect, GUIContent.none, _chatBox);
+            GUI.Label(rect, hint, _hint);
+            y -= 88f;
+        }
+        if (interactions.Prompt is { } prompt)
+        {
+            var answers = $"[{App.AcceptKey.Value}]  yes        [{App.DeclineKey.Value}]  no";
+            var width = Mathf.Max(_hint.CalcSize(new GUIContent(prompt)).x, 260f) + 56f;
+            var rect = new Rect((virtualWidth - width) / 2f, y, width, 76f);
+            GUI.Box(rect, GUIContent.none, _window);
+            GUI.Label(new Rect(rect.x, rect.y + 6f, rect.width, 32f), prompt, _hint);
+            GUI.Label(new Rect(rect.x, rect.y + 38f, rect.width, 32f), answers, _hintKeys);
+        }
     }
 
     private void DrawHud(float virtualWidth)
@@ -290,7 +321,9 @@ public partial class MultiplayerMenuComponent : MonoBehaviour
             GUILayout.Label("Max players", _label, W(110f));
             _hostMaxPlayers = GUILayout.TextField(_hostMaxPlayers ?? "", 2, _field, W(50f));
             GUILayout.EndHorizontal();
-            GUILayout.Space(4f);
+            GUILayout.Space(6f);
+            DrawRuleToggles();
+            GUILayout.Space(8f);
             GUILayout.BeginHorizontal();
             GUILayout.Space(124f);
             if (GUILayout.Button("Host", _button, W(120f)))
@@ -319,6 +352,13 @@ public partial class MultiplayerMenuComponent : MonoBehaviour
         GUILayout.Label("Playing as", _label, W(120f));
         GUILayout.Label(MultiplayerSession.LocalName, _label);
         GUILayout.EndHorizontal();
+        if (Network.IsConnected && !HostedServer.IsRunning)
+        {
+            GUILayout.BeginHorizontal();
+            GUILayout.Label("Rules", _label, W(120f));
+            GUILayout.Label($"Truck collisions {OnOff(ServerRules.Collisions)}, ghost mode {OnOff(ServerRules.GhostMode)}", _label);
+            GUILayout.EndHorizontal();
+        }
         GUILayout.Space(12f);
 
         if (HostedServer.IsRunning)
@@ -330,6 +370,9 @@ public partial class MultiplayerMenuComponent : MonoBehaviour
                 : $"Players on your network join this PC's address, port {HostedServer.Port}.", _label);
             GUILayout.Label($"Players over the internet join your public IP address, port {HostedServer.Port}. " +
                             $"Forward TCP and UDP port {HostedServer.Port} to this PC on your router first.", _small);
+            GUILayout.Space(10f);
+            if (DrawRuleToggles()) HostedServer.UpdateRules();
+            GUILayout.Label("Changes apply to everyone right away.", _small);
             GUILayout.Space(10f);
             GUILayout.BeginHorizontal();
             if (GUILayout.Button("Stop hosting", _button, W(160f))) MultiplayerSession.StopHosting();
@@ -345,6 +388,21 @@ public partial class MultiplayerMenuComponent : MonoBehaviour
             GUILayout.EndHorizontal();
         }
     }
+
+    /// <summary>The rules of the server we host. Returns true when one was changed.</summary>
+    private bool DrawRuleToggles()
+    {
+        var collisions = GUILayout.Toggle(App.HostCollisions.Value, $"  Truck collisions: {OnOff(App.HostCollisions.Value)} (players can hit each other)", _toggle);
+        var ghosts = GUILayout.Toggle(App.HostGhostMode.Value, $"  Ghost mode: {OnOff(App.HostGhostMode.Value)} (at cargo zones and docking bays)", _toggle);
+        if (collisions == App.HostCollisions.Value && ghosts == App.HostGhostMode.Value) return false;
+        App.HostCollisions.Value = collisions;
+        App.HostGhostMode.Value = ghosts;
+        App.Config.Save();
+        return true;
+    }
+
+    /// <summary>The checkboxes are small, so the switches also say what they are set to.</summary>
+    private static string OnOff(bool value) => value ? "on" : "off";
 
     private void DrawPlayersTab()
     {
@@ -362,7 +420,7 @@ public partial class MultiplayerMenuComponent : MonoBehaviour
         GUILayout.Label("Hauling", _header);
         GUILayout.EndHorizontal();
 
-        _playersScroll = GUILayout.BeginScrollView(_playersScroll, H(360f));
+        _playersScroll = GUILayout.BeginScrollView(_playersScroll, H(270f));
 
         GUILayout.BeginHorizontal();
         GUILayout.Label(MultiplayerSession.LocalName + " (you)", _good, W(180f));
@@ -377,10 +435,33 @@ public partial class MultiplayerMenuComponent : MonoBehaviour
             GUILayout.Label(DisplayName(player), _label, W(180f));
             GUILayout.Label(Where(player, net.LocalSector, camera), _label, W(150f));
             GUILayout.Label(Hauling(player), _label);
+            var interactions = net.Interactions;
+            if (interactions.IsVisitor(player.NetId) && GUILayout.Button("Send back", _button, W(110f)))
+                interactions.SendBack(player.NetId);
+            if (interactions.Towing.PartnerId == player.NetId && GUILayout.Button("End tow", _button, W(100f)))
+                interactions.EndTow();
             GUILayout.EndHorizontal();
         }
         GUILayout.EndScrollView();
+        DrawAnswer("Visitors in your truck", App.Visitors);
+        DrawAnswer("Others towing your truck", App.TowRequests);
         DrawNameTagToggle();
+    }
+
+    private void DrawAnswer(string what, BepInEx.Configuration.ConfigEntry<Answer> setting)
+    {
+        GUILayout.BeginHorizontal();
+        GUILayout.Label(what, _label, W(240f));
+        foreach (var answer in new[] { Answer.Ask, Answer.Always, Answer.Never })
+        {
+            var text = answer switch { Answer.Ask => "Ask me", Answer.Always => "Always", _ => "Never" };
+            if (!GUILayout.Button(text, setting.Value == answer ? _tabOn : _tabOff, W(95f)) || setting.Value == answer) continue;
+            setting.Value = answer;
+            App.Config.Save();
+        }
+        GUILayout.FlexibleSpace();
+        GUILayout.EndHorizontal();
+        GUILayout.Space(4f);
     }
 
     private void DrawNameTagToggle()
@@ -406,13 +487,18 @@ public partial class MultiplayerMenuComponent : MonoBehaviour
         {
             if (!player.HasVisuals) continue;
 
-            // On foot away from the truck: tag the suit. Otherwise tag the truck.
+            // On foot away from the truck: tag the player. Otherwise tag the truck.
             Vector3 anchor;
+            var character = player.Character;
+            var aboard = net.Interactions.Boarding.HostId;
+            var characterVisible = character is { IsShown: true } && (character.Vehicle != player.NetId || aboard == player.NetId);
             var suit = player.PlayerObj;
             var truck = player.TruckObj;
             var truckVisible = truck != null && player.HasTruckState;
-            var suitVisible = suit != null && suit.activeSelf && player.HasSuitState;
-            if (suitVisible && (!truckVisible || (suit.transform.position - truck.transform.position).sqrMagnitude > 12f * 12f))
+            var suitVisible = !player.CanInteract && suit != null && suit.activeSelf && player.HasSuitState;
+            if (characterVisible)
+                anchor = character.Eyes + Vector3.up * 0.35f;
+            else if (suitVisible && (!truckVisible || (suit.transform.position - truck.transform.position).sqrMagnitude > 12f * 12f))
                 anchor = suit.transform.position + Vector3.up * 2.1f;
             else if (truckVisible)
                 anchor = truck.transform.position + truck.transform.up * 7f;
@@ -426,7 +512,7 @@ public partial class MultiplayerMenuComponent : MonoBehaviour
 
             var x = screen.x / scale;
             var y = (Screen.height - screen.y) / scale;
-            var text = $"{DisplayName(player)}\n{FormatDistance(distance)}";
+            var text = distance < 12f ? DisplayName(player) : $"{DisplayName(player)}\n{FormatDistance(distance)}{(player.IsGhost ? " · ghost" : "")}";
             var content = new GUIContent(text);
             var size = _tag.CalcSize(content);
             var rect = new Rect(x - size.x / 2f, y - size.y, size.x, size.y);
@@ -548,7 +634,7 @@ public partial class MultiplayerMenuComponent : MonoBehaviour
         _header = new GUIStyle(_label) { fontSize = 20, fontStyle = FontStyle.Bold };
         _header.normal.textColor = text;
 
-        _small = new GUIStyle(_label) { fontSize = 15 };
+        _small = new GUIStyle(_label) { fontSize = 15, clipping = TextClipping.Overflow };
         _small.normal.textColor = muted;
 
         _muted = new GUIStyle(_label);
@@ -585,7 +671,7 @@ public partial class MultiplayerMenuComponent : MonoBehaviour
         _tabOn.hover.textColor = Color.black;
 
         _toggle = new GUIStyle(GUI.skin.toggle) { fontSize = 18 };
-        _toggle.normal.textColor = text;
+        _toggle.normal.textColor = muted;
         _toggle.onNormal.textColor = text;
         _toggle.hover.textColor = Color.white;
         _toggle.onHover.textColor = Color.white;
@@ -594,6 +680,10 @@ public partial class MultiplayerMenuComponent : MonoBehaviour
         _tag.normal.textColor = Color.white;
         _tagShadow = new GUIStyle(_tag);
         _tagShadow.normal.textColor = new Color(0f, 0f, 0f, 0.85f);
+
+        _hint = new GUIStyle(_label) { fontSize = 19, alignment = TextAnchor.MiddleCenter, wordWrap = false };
+        _hintKeys = new GUIStyle(_hint) { fontStyle = FontStyle.Bold };
+        _hintKeys.normal.textColor = new Color(0.98f, 0.70f, 0.20f);
 
         _hud = new GUIStyle(_tag) { fontSize = 15, fontStyle = FontStyle.Normal, alignment = TextAnchor.UpperRight };
         _hud.normal.textColor = new Color(0.95f, 0.95f, 0.95f, 0.85f);

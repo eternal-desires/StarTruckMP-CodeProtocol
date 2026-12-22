@@ -1,6 +1,10 @@
 ﻿using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Linq;
+using Il2CppInterop.Runtime.Attributes;
+using StarTruckMP.Client.Characters;
+using StarTruckMP.Client.Interaction;
 using StarTruckMP.Client.Patches;
 using StarTruckMP.Client.Synchronization;
 using StarTruckMP.Shared;
@@ -27,15 +31,36 @@ public class NetworkEventsComponent : MonoBehaviour
     private readonly Dictionary<int, RemotePlayer> _players = new();
     private string _localSector = "";
 
+    // Ghost mode: how close another truck has to be to ours (metres). The larger value applies until a
+    // ghost turns solid again, so trucks on the edge don't flicker.
+    private const float GhostTruckGap = 25f, GhostTruckGapExit = 35f;
+    private const double GhostCheckInterval = 0.1;
+    private double _nextGhostCheck;
+    private double _physicsTime;
+
     /// <summary>The live instance, for the multiplayer menu (main thread only).</summary>
     internal static NetworkEventsComponent Instance { get; private set; }
     internal IEnumerable<RemotePlayer> Players => _players.Values;
     internal string LocalSector => _localSector;
+    internal Interactions Interactions { get; private set; }
+    private PoseSender _poseSender;
+
+    /// <summary>Somebody plays with a version that shows other players as a stiff suit at a position.</summary>
+    internal bool HasOldPlayers
+    {
+        get
+        {
+            foreach (var player in _players.Values)
+                if (!player.CanInteract) return true;
+            return false;
+        }
+    }
 
     internal sealed class RemotePlayer
     {
         public int NetId;
         public string Name = "";
+        public int ProtocolVersion;
         public string Sector = "";
         public string Livery;
         public ExteriorDto Exterior;
@@ -54,6 +79,20 @@ public class NetworkEventsComponent : MonoBehaviour
         public RemoteTransformComponent TruckMover;
         public RemoteTransformComponent SuitMover;
         public ExteriorView ExteriorView;
+        public RemoteTruckBody Body;
+        public GhostLook Look;
+
+        /// <summary>The player as a person; not for old versions, those have a stiff suit (PlayerObj).</summary>
+        public Character Character;
+
+        /// <summary>Can visit, tow and share items.</summary>
+        public bool CanInteract => ProtocolVersion >= NetProtocol.InteractionVersion;
+
+        /// <summary>Their truck in the same axes as our own one, or null while it isn't there.</summary>
+        public Transform Vehicle => ExteriorView?.Body;
+
+        /// <summary>See-through and never solid: too close to our truck at a loading zone or docking bay.</summary>
+        public bool IsGhost;
 
         public bool HasVisuals => TruckObj != null || PlayerObj != null;
     }
@@ -62,7 +101,13 @@ public class NetworkEventsComponent : MonoBehaviour
     {
         DontDestroyOnLoad(gameObject);
         Instance = this;
-        Network.OnPlayerInfo += (id, name) => Enqueue(() => HandlePlayerInfo(id, name));
+        Interactions = new Interactions(this);
+        _poseSender = new PoseSender(Interactions.Boarding);
+        Network.OnPlayerInfo += snapshot => Enqueue(() => HandlePlayerInfo(snapshot));
+        Network.OnPlayerPose += dto => Enqueue(() => HandlePlayerPose(dto));
+        Network.OnPlayerRequest += dto => Enqueue(() => Interactions.Handle(dto));
+        Network.OnSharedItem += dto => Enqueue(() => Interactions.Items.Handle(dto));
+        Network.OnTowPosition += dto => Enqueue(() => Interactions.Towing.Handle(dto));
 
         Network.OnConnected += id => Enqueue(() => HandleConnected(id));
         Network.OnDisconnected += () => Enqueue(HandleDisconnected);
@@ -101,6 +146,99 @@ public class NetworkEventsComponent : MonoBehaviour
                 App.Log.LogError(ex);
                 player.ExteriorView = null;
             }
+        }
+
+        UpdateGhosts();
+
+        foreach (var player in _players.Values) Try("character", player, static p => p.Character?.Tick());
+        Try("interactions", Interactions, static i => i.Tick());
+        if (!HasOnlyOldPlayers()) Try("own character", _poseSender, static s => s.Tick());
+    }
+
+    private readonly HashSet<string> _reported = new();
+
+    /// <summary>One broken part must not stop the others, and must not fill the log at 60 lines a second.</summary>
+    [HideFromIl2Cpp]
+    private void Try<T>(string what, T target, Action<T> action)
+    {
+        try { action(target); }
+        catch (Exception ex)
+        {
+            if (!_reported.Add(what + ex.GetType().Name + ex.StackTrace)) return;
+            App.Log.LogError($"Error updating {what} (reported once):");
+            App.Log.LogError(ex);
+        }
+    }
+
+    private bool HasOnlyOldPlayers()
+    {
+        foreach (var player in _players.Values)
+            if (player.CanInteract) return false;
+        return true;
+    }
+
+    [HideFromIl2Cpp]
+    internal RemotePlayer Find(int netId) => _players.TryGetValue(netId, out var player) ? player : null;
+
+    /// <summary>A player's truck in the truck's own axes; ours included.</summary>
+    [HideFromIl2Cpp]
+    internal Transform GetVehicle(int netId)
+    {
+        if (netId != Network.NetId) return Find(netId)?.Vehicle;
+        return PlayerState.Truck != null ? PlayerState.Truck.transform : null;
+    }
+
+    /// <summary>Decides which trucks are ghosts and shows them that way.</summary>
+    private void UpdateGhosts()
+    {
+        var check = FrameClock.Now >= _nextGhostCheck;
+        if (check) _nextGhostCheck = FrameClock.Now + GhostCheckInterval;
+
+        List<Box> ours = null;
+        foreach (var player in _players.Values)
+        {
+            if (player.Body == null || player.TruckObj == null) continue;
+            if (check)
+            {
+                ours ??= LocalTruck.GetBoxes();
+                player.IsGhost = player.NetId != Interactions.Towing.PartnerId && ShouldBeGhost(player, ours);
+                player.Body.Ghost = player.IsGhost;
+            }
+            player.Look?.Tick(player.IsGhost && player.NetId != Interactions.Boarding.HostId); // not around us while we are aboard
+        }
+    }
+
+    [HideFromIl2Cpp]
+    private static bool ShouldBeGhost(RemotePlayer player, List<Box> ours)
+    {
+        if (!ServerRules.GhostMode || !player.HasTruckState || ours.Count == 0) return false;
+        var theirs = player.Body.GetVisibleBoxes();
+        if (!Box.AnyOverlap(ours, theirs, player.IsGhost ? GhostTruckGapExit : GhostTruckGap)) return false;
+        return GhostZones.IsNear(ours, player.IsGhost) || GhostZones.IsNear(theirs, player.IsGhost);
+    }
+
+    /// <summary>Moves the solid shapes of the remote trucks in step with the game's physics.</summary>
+    private void FixedUpdate()
+    {
+        // Several physics steps can run in one frame, all at the same clock reading: count the steps
+        // instead, and steer that count toward the clock. Physics skips time when the game hitches (which
+        // it does in a crash); catching up at a limited rate keeps that from looking like a sudden jump.
+        var step = Time.fixedDeltaTime;
+        _physicsTime += step;
+        var behind = FrameClock.Now - _physicsTime;
+        if (Math.Abs(behind) > 0.5) _physicsTime = FrameClock.Now;
+        else _physicsTime += Math.Clamp(behind * 0.05, -0.25 * step, 0.25 * step);
+
+        List<Box> ours = null;
+        foreach (var player in _players.Values)
+        {
+            if (player.Body == null || player.TruckObj == null) continue;
+            ours ??= LocalTruck.GetBoxes();
+            // A docked truck is held in place by the bay and its driver is in a menu.
+            // One in tow hangs on an invisible bar, and must not push the truck that pulls it.
+            var allowed = ServerRules.Collisions && player.HasTruckState && ours.Count > 0 && !StarTruck.instance.IsDocked &&
+                          player.NetId != Interactions.Towing.PartnerId;
+            player.Body.Step(_physicsTime, step, ours, allowed);
         }
     }
 
@@ -141,7 +279,12 @@ public class NetworkEventsComponent : MonoBehaviour
         if (sectorRoot != null)
             SceneManager.MoveGameObjectToScene(player.PlayerObj, sectorRoot.scene);
 
-        if (PlayerState.SpaceSuit != null)
+        if (player.CanInteract)
+        {
+            player.Character ??= new Character(netId);
+            player.Character.SetSuit(player.Exterior?.SpaceSuit);
+        }
+        else if (PlayerState.SpaceSuit != null)
         {
             var suit = Instantiate(PlayerState.SpaceSuit, player.PlayerObj.transform);
             suit.transform.localPosition = Vector3.zero;
@@ -194,6 +337,11 @@ public class NetworkEventsComponent : MonoBehaviour
         // The player truck body (paint, colours, parts); the NPC model stays if that fails.
         player.ExteriorView = TruckExterior.Attach(player.TruckObj);
 
+        player.Body = new RemoteTruckBody(player.TruckObj, player.TruckMover,
+            player.ExteriorView != null ? TruckExterior.Offset : Vector3.zero);
+        player.Look = new GhostLook(player.TruckObj);
+        player.IsGhost = false;
+
         if (player.HasTruckState)
             player.TruckMover.PushState(player.TruckPos, player.TruckRot, player.TruckVel);
     }
@@ -211,17 +359,27 @@ public class NetworkEventsComponent : MonoBehaviour
         foreach (var collider in suit.GetComponentsInChildren<Collider>(true)) Destroy(collider);
     }
 
-    private static void DestroyTruck(RemotePlayer player)
+    private void DestroyTruck(RemotePlayer player)
     {
+        // Whoever is in it is only taken off; they are back with their next pose.
+        if (player.Vehicle is { } vehicle && vehicle != null)
+            foreach (var other in _players.Values) other.Character?.LeaveVehicle(vehicle);
         player.ExteriorView?.Dispose();
         player.ExteriorView = null;
+        player.Body?.Dispose();
+        player.Body = null;
+        player.Look?.Dispose();
+        player.Look = null;
+        player.IsGhost = false;
         if (player.TruckObj != null) Destroy(player.TruckObj);
         player.TruckObj = null;
     }
 
-    private static void DestroyVisuals(RemotePlayer player)
+    private void DestroyVisuals(RemotePlayer player)
     {
         DestroyTruck(player);
+        player.Character?.Dispose();
+        player.Character = null;
         if (player.PlayerObj != null) Destroy(player.PlayerObj);
         player.TruckObj = null;
         player.PlayerObj = null;
@@ -232,6 +390,7 @@ public class NetworkEventsComponent : MonoBehaviour
 
     private static void ApplyLivery(RemotePlayer player)
     {
+        player.Character?.SetSuit(player.Exterior?.SpaceSuit);
         if (player.ExteriorView != null)
         {
             player.ExteriorView.Set(player.Exterior ?? new ExteriorDto { LiveryId = player.Livery ?? "" });
@@ -321,6 +480,7 @@ public class NetworkEventsComponent : MonoBehaviour
         if (player.Sector != dto.Sector)
         {
             // Their old visuals belong to the sector they left.
+            Interactions.Forget(player.NetId);
             if (player.HasVisuals) DestroyVisuals(player);
             player.Sector = dto.Sector ?? "";
             player.HasTruckState = player.HasSuitState = false;
@@ -370,10 +530,18 @@ public class NetworkEventsComponent : MonoBehaviour
         ApplyLivery(player);
     }
 
-    private void HandlePlayerInfo(int netId, string name)
+    private void HandlePlayerInfo(PlayerSnapshotDto snapshot)
     {
-        if (netId == Network.NetId) return;
-        GetOrAdd(netId).Name = name ?? "";
+        if (snapshot.NetId == Network.NetId) return;
+        var player = GetOrAdd(snapshot.NetId);
+        player.Name = snapshot.Name ?? "";
+        player.ProtocolVersion = snapshot.ProtocolVersion;
+    }
+
+    private void HandlePlayerPose(PlayerPoseDto dto)
+    {
+        if (dto.Pose == null || Find(dto.NetId)?.Character is not { } character) return;
+        character.Push(dto.Pose, dto.Pose.Vehicle == -1 ? null : GetVehicle(dto.Pose.Vehicle));
     }
 
     private void HandleTrailerUpdate(UpdateTrailerDto dto)
@@ -415,6 +583,7 @@ public class NetworkEventsComponent : MonoBehaviour
     private void HandlePlayerDisconnected(int netId)
     {
         if (!_players.TryGetValue(netId, out var player)) return;
+        Interactions.Forget(netId);
         DestroyVisuals(player);
         _players.Remove(netId);
         App.Log.LogInfo($"({netId}) Player left");
@@ -422,7 +591,10 @@ public class NetworkEventsComponent : MonoBehaviour
 
     private void HandleLocalSectorChanged(string sector)
     {
+        Interactions.Reset();
+        _poseSender.Reset();
         _localSector = sector ?? "";
+        GhostZones.Reset();
         foreach (var player in _players.Values)
         {
             // Positions from before the warp are meaningless in the new sector.
@@ -435,6 +607,8 @@ public class NetworkEventsComponent : MonoBehaviour
 
     private void HandleDisconnected()
     {
+        Interactions.Reset();
+        _poseSender.Reset();
         foreach (var player in _players.Values) DestroyVisuals(player);
         _players.Clear();
     }

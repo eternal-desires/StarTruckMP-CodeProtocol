@@ -21,7 +21,7 @@ internal static class TruckExterior
     /// Where the player body sits on the NPC truck root: the NPC prefab's first trailer slot is at
     /// z -36.00, a player truck's first trailer at z -36.83 (y 5.00 vs 4.85).
     /// </summary>
-    private static readonly Vector3 Offset = new(0f, 0.15f, 0.83f);
+    internal static readonly Vector3 Offset = new(0f, 0.15f, 0.83f);
 
     private static readonly HashSet<string> KeepComponents =
     [
@@ -173,6 +173,9 @@ internal sealed class ExteriorView
     private ExteriorDto _wanted;
     private bool _dirty;
     private double _nextPaintCheck;
+
+    /// <summary>The body, in the same axes as a player's own truck.</summary>
+    internal Transform Body => _body != null ? _body.transform : null;
 
     internal ExteriorView(GameObject body, string[] slotPaths)
     {

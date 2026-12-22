@@ -6,6 +6,12 @@ public class ServerSettings
     public ushort Port { get; set; } = 7777;
     public ushort MaxPlayers { get; set; } = 100;
 
+    // Gameplay rules. Changes to these two are picked up while the server is running.
+    // Collisions: other players' trucks and trailers are solid (off: everyone drives through each other).
+    // GhostMode: trucks crowding a cargo zone or docking bay turn see-through and can't be hit.
+    public bool Collisions { get; set; } = false;
+    public bool GhostMode { get; set; } = true;
+
     // HTTP API authentication
     public string ApiAdminUsername { get; set; } = "admin";
     public string ApiAdminPassword { get; set; } = "changeme";

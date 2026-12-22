@@ -16,5 +16,7 @@ public class PlayerSnapshotDto
     public string TrailerLivery { get; set; } = string.Empty;
     public string TrailerCargoTypeId { get; set; } = string.Empty;
     public ContainerDto[] Containers { get; set; } = [];
+    /// <summary>The player's version of the mod, to know what they can do (0 from servers older than protocol 7).</summary>
+    public ushort ProtocolVersion { get; set; }
 }
 

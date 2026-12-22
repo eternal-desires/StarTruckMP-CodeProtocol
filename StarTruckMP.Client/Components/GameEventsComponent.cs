@@ -155,12 +155,13 @@ public class GameEventsComponent : MonoBehaviour
             Exhausts = state.equippedExhaust ?? "",
             LicensePlate = state.equippedLicensePlate ?? "",
             LicensePlateLabel = state.licensePlateLabel ?? "",
-            WindscreenDecal = state.equippedWindowDecal ?? ""
+            WindscreenDecal = state.equippedWindowDecal ?? "",
+            SpaceSuit = state.equippedSpaceSuit ?? ""
         };
 
         var signature = string.Join("|", exterior.LiveryId, exterior.Material, string.Join(",", exterior.Colors),
             exterior.HoodOrnament, exterior.HoodGrill, exterior.HoodSensors, exterior.Exhausts,
-            exterior.LicensePlate, exterior.LicensePlateLabel, exterior.WindscreenDecal);
+            exterior.LicensePlate, exterior.LicensePlateLabel, exterior.WindscreenDecal, exterior.SpaceSuit);
         if (signature == _lastExteriorSignature) return;
         _lastExteriorSignature = signature;
 
@@ -506,7 +507,8 @@ public class GameEventsComponent : MonoBehaviour
         _nextSend = now + SendInterval;
 
         if (_truck != null) SendTransform(_truck.transform, _truckRigid, ref _lastTruck, true, now);
-        if (_player != null) SendTransform(_player.transform, _playerRigid, ref _lastPlayer, false, now);
+        // Newer versions get the whole character instead (PoseSender).
+        if (_player != null && NetworkEventsComponent.Instance is { HasOldPlayers: true }) SendTransform(_player.transform, _playerRigid, ref _lastPlayer, false, now);
     }
 
     private static void SendTransform(Transform t, Rigidbody rb, ref SentState last, bool isTruck, double now)

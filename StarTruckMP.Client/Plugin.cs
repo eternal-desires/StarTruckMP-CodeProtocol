@@ -63,6 +63,8 @@ public class Plugin : BasePlugin
 #endif
         Harmony.CreateAndPatchAll(typeof(AIVehicleTruck_Patch));
         Harmony.CreateAndPatchAll(typeof(AIVehicleDef_Patch));
+        Harmony.CreateAndPatchAll(typeof(Airlock_Patch));
+        Harmony.CreateAndPatchAll(typeof(ForeignItems_Patch));
         
         Log.LogInfo($"Plugin {PluginInfo.PLUGIN_GUID} loaded.");
         

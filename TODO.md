@@ -1,8 +1,8 @@
 ﻿# To Do 
 - [x] Sync Cargo (hitched trailers: type, livery, condition)
 - [x] Sync Truck Exterior (livery, paint finish and colours, hood/grill/sensors/exhaust, licence plate and text, windscreen decal)
-- [ ] Ghost Mode for when too close in Collection/Drop Off Zones/Bays
-- [ ] Toggle Collision in Server Settings
+- [x] Ghost Mode for when too close in Collection/Drop Off Zones/Bays
+- [x] Toggle Collision in Server Settings
 - [x] GUI for Hosting & Joining Server (F1)
 - [x] Rework code as it is hacked together just to get things working
 - [x] GUI for Player List
@@ -14,7 +14,7 @@
 # Feature Wishlist
 - [ ] Voice Chat via Radio
 - [ ] Voice Chat via Proximity
-- [ ] Sync loose cargo for "Trading"
-- [ ] Enter other players Trucks
-- [ ] Maglock & Tow other Players Trucks
-- [ ] Animations for Player Characters
+- [x] Sync loose cargo for "Trading"
+- [x] Enter other players Trucks
+- [x] Maglock & Tow other Players Trucks
+- [x] Animations for Player Characters

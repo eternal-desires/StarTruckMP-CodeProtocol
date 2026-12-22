@@ -61,7 +61,7 @@ public static class TruckFactory
         StripAiComponents(truckGo);
         StripByName(truckGo);
 
-        // No collisions with remote trucks for now (the server has no authority over physics).
+        // The visible truck is never solid itself; RemoteTruckBody is, when the server allows collisions.
         var rigidbody = truckGo.GetComponent<Rigidbody>();
         if (rigidbody != null) rigidbody.detectCollisions = false;
         foreach (var collider in truckGo.GetComponentsInChildren<Collider>(true))

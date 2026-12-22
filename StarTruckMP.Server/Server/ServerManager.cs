@@ -2,6 +2,7 @@
 using System.Net.Sockets;
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
+using System.Text.Json;
 using LiteNetLib;
 using Microsoft.Extensions.Logging;
 using StarTruckMP.Server.Controllers.Services;
@@ -14,7 +15,7 @@ using StarTruckMP.Shared.Dto;
 
 namespace StarTruckMP.Server.Server;
 
-public class ServerManager
+public partial class ServerManager
 {
     private const byte ReliableChannel = 0;
     private const byte VoiceChannel = 0;
@@ -138,6 +139,7 @@ public class ServerManager
         if (removedPlayer is not { HandshakeCompleted: true })
             return;
 
+        EndInteractions(removedPlayer);
         var payload = new PlayerDisconnectedDto { NetId = peer.Id };
         QueueSendReliableToAllExcept(payload.Serialize(PacketType.PlayerDisconnected), peer.Id);
         SendSystemChat($"{removedPlayer.Name} left", peer.Id);
@@ -209,8 +211,76 @@ public class ServerManager
     {
         _server.PollEvents();
         ProcessIncomingQueue();
+        CheckRulesFile();
         ProcessOutgoingQueue();
     }
+
+    #region Rules
+
+    private const string SettingsFile = "server.json";
+    private static readonly TimeSpan RulesCheckInterval = TimeSpan.FromSeconds(1);
+    private DateTime _nextRulesCheck = DateTime.MinValue;
+    private DateTime _settingsFileTime = DateTime.MinValue;
+
+    /// <summary>
+    /// Applies changes to the gameplay rules in server.json while the server runs: the in-game host
+    /// menu writes them there, and so can the owner of a dedicated server. Other settings still need a restart.
+    /// </summary>
+    private void CheckRulesFile()
+    {
+        var now = DateTime.UtcNow;
+        if (now < _nextRulesCheck) return;
+        _nextRulesCheck = now + RulesCheckInterval;
+
+        ServerSettings? edited;
+        DateTime fileTime;
+        try
+        {
+            fileTime = File.GetLastWriteTimeUtc(SettingsFile);
+            if (fileTime == _settingsFileTime || !File.Exists(SettingsFile)) return;
+            edited = JsonSerializer.Deserialize<ServerSettings>(File.ReadAllText(SettingsFile), App.JsonOptionsRead);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return; // being written right now, try again on the next check
+        }
+        catch (JsonException ex)
+        {
+            // Half-written or a typo: keep the current rules and look again when the file changes.
+            _settingsFileTime = File.GetLastWriteTimeUtc(SettingsFile);
+            _logger.LogWarning("server.json can't be read, keeping the current rules: {Message}", ex.Message);
+            return;
+        }
+
+        _settingsFileTime = fileTime;
+        if (edited is null) return;
+
+        var notices = new List<string>();
+        if (edited.Collisions != _settings.Collisions)
+            notices.Add($"Truck collisions are now {(edited.Collisions ? "on" : "off")}");
+        if (edited.GhostMode != _settings.GhostMode)
+            notices.Add($"Ghost mode at cargo zones and bays is now {(edited.GhostMode ? "on" : "off")}");
+        if (notices.Count == 0) return;
+
+        _settings.Collisions = edited.Collisions;
+        _settings.GhostMode = edited.GhostMode;
+        foreach (var player in _playerContainer.SnapshotPlayers())
+            if (player.HandshakeCompleted) SendRules(player);
+        foreach (var notice in notices)
+        {
+            _logger.LogInformation("{Notice}", notice);
+            SendSystemChat(notice, -1);
+        }
+    }
+
+    private void SendRules(Player player)
+    {
+        if (player.ProtocolVersion < NetProtocol.ServerRulesVersion) return;
+        var rules = new ServerRulesDto { Collisions = _settings.Collisions, GhostMode = _settings.GhostMode };
+        QueueSendToPeer(rules.Serialize(PacketType.ServerRules), player.Id, ReliableChannel, DeliveryMethod.ReliableOrdered);
+    }
+
+    #endregion
 
     public void Stop()
     {
@@ -265,6 +335,18 @@ public class ServerManager
                 break;
             case PacketType.Chat:
                 HandleChat(packet.PeerId, player, packet.Raw);
+                break;
+            case PacketType.PlayerPose:
+                HandlePlayerPose(player, packet.Raw);
+                break;
+            case PacketType.PlayerRequest:
+                HandlePlayerRequest(player, packet.Raw);
+                break;
+            case PacketType.SharedItem:
+                HandleSharedItem(player, packet.Raw);
+                break;
+            case PacketType.TowPosition:
+                HandleTowPosition(player, packet.Raw);
                 break;
             default:
                 _logger.LogWarning("Unhandled packet type {PacketType} from peer {PeerId}", packet.PacketType, packet.PeerId);
@@ -375,7 +457,8 @@ public class ServerManager
             TrailerLivery = player.TrailerLivery,
             TrailersCount = player.TrailerCount,
             TrailerCargoTypeId = player.TrailerCargoTypeId,
-            Containers = player.Containers
+            Containers = player.Containers,
+            ProtocolVersion = player.ProtocolVersion
         };
     }
 
@@ -439,6 +522,7 @@ public class ServerManager
             ProtocolVersion = NetProtocol.CurrentVersion
         };
         QueueSendToPeer(welcome.Serialize(PacketType.ProtocolWelcome), peerId, ReliableChannel, DeliveryMethod.ReliableOrdered, plaintext: true);
+        SendRules(player); // before the players, so their trucks are created with the right rules
 
         var existingPlayers = _playerContainer
             .SnapshotPlayers()
@@ -520,10 +604,12 @@ public class ServerManager
     private void HandleUpdateSector(int peerId, Player player, byte[] raw)
     {
         var sectorData = PacketSerializer.Deserialize<UpdateSectorCmd>(raw);
+        EndInteractions(player); // before the change, so the ones left behind still hear about it
         player.Sector = string.IsNullOrWhiteSpace(sectorData.Sector) ? "none" : sectorData.Sector;
 
         var update = new UpdateSectorDto { NetId = peerId, Sector = player.Sector };
         QueueSendReliableToAllExcept(update.Serialize(PacketType.UpdateSector), peerId);
+        SendSectorItems(player);
 
         if (_logger.IsEnabled(LogLevel.Trace))
             _logger.LogTrace("Peer {peerId} updated sector to '{sector}'", peerId, sectorData.Sector);
@@ -619,7 +705,8 @@ public class ServerManager
             HoodSensors = Clip(e.HoodSensors, 64),
             LicensePlate = Clip(e.LicensePlate, 64),
             LicensePlateLabel = Clip(e.LicensePlateLabel, 32),
-            WindscreenDecal = Clip(e.WindscreenDecal, 64)
+            WindscreenDecal = Clip(e.WindscreenDecal, 64),
+            SpaceSuit = Clip(e.SpaceSuit, 64)
         };
     }
 
