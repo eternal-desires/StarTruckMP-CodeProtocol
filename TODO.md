@@ -12,8 +12,8 @@
 
 
 # Feature Wishlist
-- [ ] Voice Chat via Radio
-- [ ] Voice Chat via Proximity
+- [x] Voice Chat via Radio (H or the CB handset)
+- [x] Voice Chat via Proximity (V or open mic)
 - [x] Sync loose cargo for "Trading"
 - [x] Enter other players Trucks
 - [x] Maglock & Tow other Players Trucks

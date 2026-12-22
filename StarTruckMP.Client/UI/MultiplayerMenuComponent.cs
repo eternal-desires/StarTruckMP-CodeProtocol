@@ -5,7 +5,9 @@ using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using StarTruckMP.Client.Components;
 using StarTruckMP.Client.Http;
 using StarTruckMP.Client.Interaction;
+using Il2CppInterop.Runtime.Attributes;
 using StarTruckMP.Client.Synchronization;
+using StarTruckMP.Client.Voice;
 using StarTruckMP.Shared.Dto;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -18,7 +20,8 @@ namespace StarTruckMP.Client.UI;
 /// - the menu (default F1): join or host a server, see who is online and what they haul;
 /// - name tags above other players and their trucks;
 /// - a small status line in the corner;
-/// - the text chat (MultiplayerMenuComponent.Chat.cs).
+/// - the text chat (MultiplayerMenuComponent.Chat.cs);
+/// - the voice settings and who is talking (MultiplayerMenuComponent.Voice.cs).
 /// </summary>
 public partial class MultiplayerMenuComponent : MonoBehaviour
 {
@@ -26,7 +29,7 @@ public partial class MultiplayerMenuComponent : MonoBehaviour
     private const float WindowWidth = 620f;
 
     private bool _open;
-    private int _tab; // 0 = server, 1 = players
+    private int _tab; // 0 = server, 1 = players, 2 = voice
     private Vector2 _playersScroll;
 
     // Text fields keep their own copy so typing doesn't write the config on every key.
@@ -41,7 +44,7 @@ public partial class MultiplayerMenuComponent : MonoBehaviour
     private readonly Dictionary<string, string> _cargoNames = new();
 
     private bool _stylesReady;
-    private GUIStyle _window, _title, _label, _small, _muted, _error, _good, _header, _tag, _tagShadow, _hint, _hintKeys, _tabOn, _tabOff, _field, _button, _hud, _toggle;
+    private GUIStyle _window, _title, _label, _small, _muted, _error, _good, _header, _tag, _tagShadow, _hint, _hintKeys, _tabOn, _tabOff, _field, _button, _hud, _toggle, _deviceName;
     private Texture2D _windowTex, _tabOnTex, _tabOffTex, _fieldTex, _buttonTex, _buttonHoverTex;
 
     internal static MultiplayerMenuComponent Instance { get; private set; }
@@ -102,6 +105,9 @@ public partial class MultiplayerMenuComponent : MonoBehaviour
         else
         {
             SaveName();
+            if (_unsaved) App.Config.Save();
+            _unsaved = false;
+            if (VoiceChatComponent.Instance != null) VoiceChatComponent.Instance.IsTesting = false;
             Cursor.lockState = _prevLockMode;
             Cursor.visible = _prevCursorVisible;
             GUIUtility.keyboardControl = 0;
@@ -152,6 +158,7 @@ public partial class MultiplayerMenuComponent : MonoBehaviour
 
     private void OnGUI()
     {
+        if (Event.current.type == EventType.Repaint && VoiceChatComponent.Instance != null) VoiceChatComponent.Instance.Place();
         EnsureStyles();
         var scale = Scale;
         GUI.matrix = Matrix4x4.TRS(Vector3.zero, Quaternion.identity, new Vector3(scale, scale, 1f));
@@ -165,6 +172,7 @@ public partial class MultiplayerMenuComponent : MonoBehaviour
             DrawHud(virtualWidth);
 
         DrawChat(virtualWidth, virtualHeight);
+        DrawVoiceHud(virtualWidth, virtualHeight);
 
         if (GameEventsComponent.InWorld)
             DrawInteractions(virtualWidth, virtualHeight);
@@ -207,6 +215,7 @@ public partial class MultiplayerMenuComponent : MonoBehaviour
         {
             var others = NetworkEventsComponent.Instance?.Players.Count() ?? 0;
             text = $"Multiplayer: {others + 1} online  ·  {Network.Ping} ms  ·  {App.MenuKey.Value} menu  ·  {App.ChatKey.Value} chat";
+            if (App.VoiceEnabled.Value && ServerRules.VoiceChat) text += $"  ·  {App.NearbyKey.Value} talk  ·  {App.RadioKey.Value} radio";
         }
         else if (state is SessionState.Offline)
         {
@@ -231,7 +240,7 @@ public partial class MultiplayerMenuComponent : MonoBehaviour
 
     private void DrawMenu(float virtualWidth, float virtualHeight)
     {
-        var height = Mathf.Min(640f, virtualHeight - 80f);
+        var height = Mathf.Min(720f, virtualHeight - 80f);
         var area = new Rect(40f, Mathf.Max(40f, (virtualHeight - height) / 2f), WindowWidth, height);
         GUI.Box(area, GUIContent.none, _window);
 
@@ -256,18 +265,22 @@ public partial class MultiplayerMenuComponent : MonoBehaviour
         GUILayout.BeginHorizontal();
         if (GUILayout.Button("Server", _tab == 0 ? _tabOn : _tabOff, W(140f))) _tab = 0;
         if (GUILayout.Button($"Players ({playerCount})", _tab == 1 ? _tabOn : _tabOff, W(140f))) _tab = 1;
+        if (GUILayout.Button("Voice", _tab == 2 ? _tabOn : _tabOff, W(140f))) _tab = 2;
         GUILayout.FlexibleSpace();
         GUILayout.EndHorizontal();
         GUILayout.Space(12f);
 
+        if (_tab != 2 && VoiceChatComponent.Instance != null) VoiceChatComponent.Instance.IsTesting = false;
         if (_tab == 0) DrawServerTab(state);
-        else DrawPlayersTab();
+        else if (_tab == 1) DrawPlayersTab();
+        else DrawVoiceTab();
 
         GUILayout.FlexibleSpace();
         GUILayout.Label($"{App.MenuKey.Value} opens and closes this menu. The game doesn't see your keyboard and mouse while it is open.", _small);
         GUILayout.EndArea();
     }
 
+    [HideFromIl2Cpp]
     private void DrawServerTab(SessionState state)
     {
         var busy = state is not (SessionState.Offline or SessionState.Failed);
@@ -356,7 +369,8 @@ public partial class MultiplayerMenuComponent : MonoBehaviour
         {
             GUILayout.BeginHorizontal();
             GUILayout.Label("Rules", _label, W(120f));
-            GUILayout.Label($"Truck collisions {OnOff(ServerRules.Collisions)}, ghost mode {OnOff(ServerRules.GhostMode)}", _label);
+            GUILayout.Label($"Truck collisions {OnOff(ServerRules.Collisions)}, ghost mode {OnOff(ServerRules.GhostMode)}, " +
+                            (ServerRules.VoiceChat ? ServerRules.RadioAcrossSectors ? "CB radio reaches every sector" : "CB radio reaches your sector" : "voice chat off"), _label);
             GUILayout.EndHorizontal();
         }
         GUILayout.Space(12f);
@@ -394,9 +408,14 @@ public partial class MultiplayerMenuComponent : MonoBehaviour
     {
         var collisions = GUILayout.Toggle(App.HostCollisions.Value, $"  Truck collisions: {OnOff(App.HostCollisions.Value)} (players can hit each other)", _toggle);
         var ghosts = GUILayout.Toggle(App.HostGhostMode.Value, $"  Ghost mode: {OnOff(App.HostGhostMode.Value)} (at cargo zones and docking bays)", _toggle);
-        if (collisions == App.HostCollisions.Value && ghosts == App.HostGhostMode.Value) return false;
+        var voice = GUILayout.Toggle(App.HostVoiceChat.Value, $"  Voice chat: {OnOff(App.HostVoiceChat.Value)}", _toggle);
+        var radio = GUILayout.Toggle(App.HostRadioAcrossSectors.Value, $"  CB radio reaches every sector: {OnOff(App.HostRadioAcrossSectors.Value)}", _toggle);
+        if (collisions == App.HostCollisions.Value && ghosts == App.HostGhostMode.Value &&
+            voice == App.HostVoiceChat.Value && radio == App.HostRadioAcrossSectors.Value) return false;
         App.HostCollisions.Value = collisions;
         App.HostGhostMode.Value = ghosts;
+        App.HostVoiceChat.Value = voice;
+        App.HostRadioAcrossSectors.Value = radio;
         App.Config.Save();
         return true;
     }
@@ -521,6 +540,8 @@ public partial class MultiplayerMenuComponent : MonoBehaviour
             var old = GUI.color;
             GUI.color = new Color(1f, 1f, 1f, alpha);
             GUI.Label(new Rect(rect.x + 1.5f, rect.y + 1.5f, rect.width, rect.height), text, _tagShadow);
+            if (VoiceChatComponent.Instance != null && VoiceChatComponent.Instance.IsTalking(player.NetId))
+                GUI.color = new Color(NearbyColor.r, NearbyColor.g, NearbyColor.b, alpha);
             GUI.Label(rect, text, _tag);
             GUI.color = old;
         }
@@ -684,6 +705,10 @@ public partial class MultiplayerMenuComponent : MonoBehaviour
         _hint = new GUIStyle(_label) { fontSize = 19, alignment = TextAnchor.MiddleCenter, wordWrap = false };
         _hintKeys = new GUIStyle(_hint) { fontStyle = FontStyle.Bold };
         _hintKeys.normal.textColor = new Color(0.98f, 0.70f, 0.20f);
+
+        _deviceName = new GUIStyle(_small) { alignment = TextAnchor.MiddleCenter, wordWrap = false, clipping = TextClipping.Clip };
+        _deviceName.normal.textColor = _label.normal.textColor;
+        _slider = null; // made again from the new textures
 
         _hud = new GUIStyle(_tag) { fontSize = 15, fontStyle = FontStyle.Normal, alignment = TextAnchor.UpperRight };
         _hud.normal.textColor = new Color(0.95f, 0.95f, 0.95f, 0.85f);

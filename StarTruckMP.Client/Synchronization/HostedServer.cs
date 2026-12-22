@@ -218,8 +218,8 @@ internal static class HostedServer
     }
 
     /// <summary>
-    /// Writes the collision and ghost mode choices for the running server, which applies them
-    /// within a second and tells every player.
+    /// Writes the rules chosen in the menu for the running server, which applies them within a second
+    /// and tells every player.
     /// </summary>
     public static void UpdateRules()
     {
@@ -248,7 +248,7 @@ internal static class HostedServer
         }
 
         // The server matches property names case-insensitively; drop any old spelling first.
-        var ours = new[] { "Port", "MaxPlayers", "Collisions", "GhostMode" };
+        var ours = new[] { "Port", "MaxPlayers", "Collisions", "GhostMode", "VoiceChat", "RadioAcrossSectors" };
         foreach (var key in settings.Select(kvp => kvp.Key).ToList())
             if (ours.Contains(key, StringComparer.OrdinalIgnoreCase))
                 settings.Remove(key);
@@ -256,6 +256,8 @@ internal static class HostedServer
         settings["MaxPlayers"] = maxPlayers;
         settings["Collisions"] = App.HostCollisions.Value;
         settings["GhostMode"] = App.HostGhostMode.Value;
+        settings["VoiceChat"] = App.HostVoiceChat.Value;
+        settings["RadioAcrossSectors"] = App.HostRadioAcrossSectors.Value;
         File.WriteAllText(path, settings.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
     }
 

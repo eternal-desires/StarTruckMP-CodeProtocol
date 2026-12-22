@@ -18,6 +18,7 @@ using StarTruckMP.Client.Http;
 using StarTruckMP.Client.Patches;
 using StarTruckMP.Client.Synchronization;
 using StarTruckMP.Client.UI;
+using StarTruckMP.Client.Voice;
 using StarTruckMP.Shared.Cmd.Api;
 using StarTruckMP.Shared.Dto.Api;
 
@@ -89,12 +90,12 @@ public class Plugin : BasePlugin
         ClassInjector.RegisterTypeInIl2Cpp<GameEventsComponent>();
         ClassInjector.RegisterTypeInIl2Cpp<NetworkEventsComponent>();
         ClassInjector.RegisterTypeInIl2Cpp<RunCodeComponent>();
-        ClassInjector.RegisterTypeInIl2Cpp<CbRadioPttComponent>();
-        ClassInjector.RegisterTypeInIl2Cpp<CbRadioSpeakerComponent>();
+        ClassInjector.RegisterTypeInIl2Cpp<VoiceChatComponent>();
         ClassInjector.RegisterTypeInIl2Cpp<MultiplayerMenuComponent>();
         AddComponent<GameEventsComponent>();
         AddComponent<NetworkEventsComponent>();
         AddComponent<RunCodeComponent>();
+        AddComponent<VoiceChatComponent>();
         AddComponent<MultiplayerMenuComponent>();
     }
 

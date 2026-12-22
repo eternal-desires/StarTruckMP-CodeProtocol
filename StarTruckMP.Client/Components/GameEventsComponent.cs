@@ -90,7 +90,6 @@ public class GameEventsComponent : MonoBehaviour
             _loaded = false;
             return;
         }
-        _truck.AddComponent<CbRadioPttComponent>();
         PlayerState.Truck = _truck;
         _truckRigid = _truck?.GetComponent<Rigidbody>();
         var truckInterior = _truck?.transform.Find("Interior");

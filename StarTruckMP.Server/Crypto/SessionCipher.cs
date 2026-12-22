@@ -6,10 +6,14 @@ namespace StarTruckMP.Server.Crypto;
 /// Per-player cipher using ChaCha20-Poly1305.
 /// Each direction has its own monotonically-increasing 64-bit counter that is
 /// embedded in the first 8 bytes of every encrypted frame to build the 96-bit nonce.
+/// Both directions use the same key, so the nonce also has to say which way the frame goes: otherwise the
+/// two streams repeat each other's nonces, which gives away what the frames have in common. Clients before
+/// protocol 8 don't do that yet.
 /// </summary>
 public sealed class SessionCipher : IDisposable
 {
-    // Nonce layout: [4 zero bytes][8-byte little-endian counter]
+    // Nonce layout: [direction][3 zero bytes][8-byte little-endian counter]
+    private const byte FromClient = 1, FromServer = 2;
     private const int NonceSize = 12;
     private const int TagSize = 16;
     private const int CounterSize = 8;
@@ -17,9 +21,11 @@ public sealed class SessionCipher : IDisposable
     private readonly ChaCha20Poly1305 _cipher;
     private long _sendCounter;
     private long _recvCounter = -1;
+    private readonly byte _sendDirection, _receiveDirection;
 
-    public SessionCipher(byte[] sessionKey)
+    public SessionCipher(byte[] sessionKey, bool nonceDirection)
     {
+        if (nonceDirection) (_sendDirection, _receiveDirection) = (FromServer, FromClient);
         if (sessionKey.Length != 32)
             throw new ArgumentException("Session key must be 32 bytes.", nameof(sessionKey));
         _cipher = new ChaCha20Poly1305(sessionKey);
@@ -33,6 +39,7 @@ public sealed class SessionCipher : IDisposable
     {
         var counter = Interlocked.Increment(ref _sendCounter);
         Span<byte> nonce = stackalloc byte[NonceSize];
+        nonce[0] = _sendDirection;
         WriteLe64(nonce[4..], counter);
 
         var output = new byte[CounterSize + plaintext.Length + TagSize];
@@ -68,6 +75,7 @@ public sealed class SessionCipher : IDisposable
             throw new CryptographicException($"Replay or stale packet detected. counter={counter}, last={last}");
 
         Span<byte> nonce = stackalloc byte[NonceSize];
+        nonce[0] = _receiveDirection;
         WriteLe64(nonce[4..], counter);
 
         var ciphertextLen = frame.Length - CounterSize - TagSize;

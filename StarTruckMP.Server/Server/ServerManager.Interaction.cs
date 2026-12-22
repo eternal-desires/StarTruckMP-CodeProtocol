@@ -73,6 +73,7 @@ public partial class ServerManager
         // Nobody walks around in a truck that they were not let into.
         if (pose.Vehicle != -1 && pose.Vehicle != player.Id && pose.Vehicle != player.Visiting) return;
         pose.HeldItem = Clip(pose.HeldItem, 64);
+        player.Pose = pose;
 
         var dto = new PlayerPoseDto { NetId = player.Id, Pose = pose };
         SendToSector(dto.Serialize(PacketType.PlayerPose), player.Sector, player.Id, DeliveryMethod.Unreliable);

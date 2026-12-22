@@ -6,11 +6,16 @@ public class ServerSettings
     public ushort Port { get; set; } = 7777;
     public ushort MaxPlayers { get; set; } = 100;
 
-    // Gameplay rules. Changes to these two are picked up while the server is running.
+    // Rules for everyone. Changes to these five are picked up while the server is running.
     // Collisions: other players' trucks and trailers are solid (off: everyone drives through each other).
     // GhostMode: trucks crowding a cargo zone or docking bay turn see-through and can't be hit.
     public bool Collisions { get; set; } = false;
     public bool GhostMode { get; set; } = true;
+    // VoiceChat: players can talk to each other. RadioAcrossSectors: the CB radio reaches every sector
+    // (off: only the speaker's). VoiceRange: how far talking without the radio carries, in metres.
+    public bool VoiceChat { get; set; } = true;
+    public bool RadioAcrossSectors { get; set; } = true;
+    public float VoiceRange { get; set; } = 50f;
 
     // HTTP API authentication
     public string ApiAdminUsername { get; set; } = "admin";

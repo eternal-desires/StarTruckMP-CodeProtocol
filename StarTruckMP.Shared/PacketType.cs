@@ -20,6 +20,7 @@
         PlayerPose,
         PlayerRequest,
         SharedItem,
-        TowPosition
+        TowPosition,
+        VoiceFrame
     }
 }

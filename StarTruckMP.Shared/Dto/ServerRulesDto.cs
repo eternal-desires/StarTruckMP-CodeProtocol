@@ -14,4 +14,13 @@ public class ServerRulesDto
 
     /// <summary>Other trucks turn see-through and can't be hit while crowding a cargo zone or docking bay.</summary>
     public bool GhostMode { get; set; } = true;
+
+    /// <summary>Players can talk to each other, over the radio and nearby.</summary>
+    public bool VoiceChat { get; set; } = true;
+
+    /// <summary>The radio reaches players in other sectors too.</summary>
+    public bool RadioAcrossSectors { get; set; } = true;
+
+    /// <summary>How far away a player who talks out loud can still be heard, in metres.</summary>
+    public float VoiceRange { get; set; } = 50f;
 }

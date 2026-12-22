@@ -7,7 +7,10 @@ namespace StarTruckMP.Client.Crypto;
 /// <summary>
 /// Per-session ChaCha20-Poly1305 cipher for the client.
 /// Symmetric to the server implementation: the client's send counter is the
-/// server's receive counter and vice-versa.
+/// server's receive counter and vice-versa. The first nonce byte says which way a
+/// frame goes, so the two directions never use the same nonce with their shared key.
+/// Several threads send (positions, speech), and one ChaCha20Poly1305 object is not
+/// made for that, hence the lock.
 ///
 /// Frame layout: [8-byte counter LE][ciphertext][16-byte Poly1305 tag]
 /// </summary>
@@ -16,13 +19,17 @@ public sealed class SessionCipher : IDisposable
     private const int NonceSize = 12;
     private const int TagSize = 16;
     private const int CounterSize = 8;
+    private const byte FromClient = 1, FromServer = 2;
 
     private readonly ChaCha20Poly1305 _cipher;
     private long _sendCounter;
     private long _recvCounter = -1;
+    private readonly byte _sendDirection, _receiveDirection;
 
-    public SessionCipher(byte[] sessionKey)
+    /// <param name="nonceDirection">Off only to talk like a client before protocol 8.</param>
+    public SessionCipher(byte[] sessionKey, bool nonceDirection = true)
     {
+        if (nonceDirection) (_sendDirection, _receiveDirection) = (FromClient, FromServer);
         if (sessionKey.Length != 32)
             throw new ArgumentException("Session key must be 32 bytes.", nameof(sessionKey));
         _cipher = new ChaCha20Poly1305(sessionKey);
@@ -36,16 +43,18 @@ public sealed class SessionCipher : IDisposable
     {
         var counter = Interlocked.Increment(ref _sendCounter);
         Span<byte> nonce = stackalloc byte[NonceSize];
+        nonce[0] = _sendDirection;
         WriteLe64(nonce[4..], counter);
 
         var output = new byte[CounterSize + plaintext.Length + TagSize];
         WriteLe64(output, counter);
 
-        _cipher.Encrypt(
-            nonce,
-            plaintext,
-            output.AsSpan(CounterSize, plaintext.Length),
-            output.AsSpan(CounterSize + plaintext.Length, TagSize));
+        lock (_cipher)
+            _cipher.Encrypt(
+                nonce,
+                plaintext,
+                output.AsSpan(CounterSize, plaintext.Length),
+                output.AsSpan(CounterSize + plaintext.Length, TagSize));
 
         return output;
     }
@@ -67,16 +76,18 @@ public sealed class SessionCipher : IDisposable
             throw new CryptographicException($"Replay/stale packet. counter={counter}, last={last}");
 
         Span<byte> nonce = stackalloc byte[NonceSize];
+        nonce[0] = _receiveDirection;
         WriteLe64(nonce[4..], counter);
 
         var ciphertextLen = frame.Length - CounterSize - TagSize;
         var plaintext = new byte[ciphertextLen];
 
-        _cipher.Decrypt(
-            nonce,
-            frame.AsSpan(CounterSize, ciphertextLen),
-            frame.AsSpan(CounterSize + ciphertextLen, TagSize),
-            plaintext);
+        lock (_cipher)
+            _cipher.Decrypt(
+                nonce,
+                frame.AsSpan(CounterSize, ciphertextLen),
+                frame.AsSpan(CounterSize + ciphertextLen, TagSize),
+                plaintext);
 
         long prev;
         do

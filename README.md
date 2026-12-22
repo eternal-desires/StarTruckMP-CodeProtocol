@@ -14,6 +14,20 @@ For installation instructions check out the [Wiki](https://github.com/pitermcfle
 
 https://github.com/user-attachments/assets/3bb23b56-a32f-426d-af84-c9c058741ef4
 
+## 📻 "Breaker One-Nine" update (protocol 8)
+
+Voice chat, over the CB radio and face to face.
+
+- **CB radio**: hold **H** (`RadioKey`) to talk to everyone on the server, whatever sector they are in. Or do it properly: take the CB handset in your truck and hold its talk button (right mouse button). You hear others from the radio on the dashboard, or in your helmet while you are outside. Transmissions from another sector come with some static.
+- **Talking nearby**: hold **V** (`NearbyKey`) and players within about 50 m hear you from where you are, quieter the further away they are. A truck's hull muffles voices, so it is clearest when you sit in the same cabin or both float outside. With "Open mic" you don't have to hold a key.
+- **Who is talking** is listed on the right side of the screen, and their name tag turns green. You also see when your own microphone is sending.
+- **Voice tab** in the F1 menu: microphone, its volume and a level meter, "Hear yourself" to test it, noise removal, radio and nearby volume, and mute and volume for each player.
+- **Your microphone** is only open while you talk or test it (and closes 30 seconds later), or while "Open mic" is on and someone is in your sector. Voices travel encrypted to the server, which passes them on without storing them.
+- **Rules**: hosts have switches for voice chat and for whether the radio reaches every sector. Dedicated servers have `VoiceChat`, `RadioAcrossSectors` and `VoiceRange` (in metres) in `server.json`. They can be changed while the server is running.
+- **Fixed**: both directions of a connection used the same encryption key and could use the same nonces, which weakens the encryption. Each direction now has its own. This works from protocol 8 on, so older clients still connect the old way.
+
+Update the server first or together with the clients. Protocol 5 to 7 clients can still join. They can use the radio with their handset, but don't hear or send voices nearby.
+
 ## 🤝 "Open Airlock" update (protocol 7)
 
 One key does it all: **J** (`ActionKey`). When there is something to do, a line at the bottom of the screen says what it does. Questions from other players are answered with **Y** or **N** (`AcceptKey`, `DeclineKey`).
@@ -72,7 +86,7 @@ While the menu is open the game doesn't receive your keyboard and mouse, so you 
 ## 🔧 December 2026 update (protocol 3)
 
 Rebuilt and tested against the current Steam build of Star Trucker (build 26864670, Unity 2021.3.44)
-with BepInEx 6.0.0-be.794. **Clients and server must be updated together**: each protocol up to 5 is not compatible with older builds (7 is the current one, see above).
+with BepInEx 6.0.0-be.794. **Clients and server must be updated together**: each protocol up to 5 is not compatible with older builds (8 is the current one, see above).
 
 - Positions are sent in floating-origin world space. Before, trucks appeared in the wrong place once a player's floating origin shifted.
 - Remote trucks and suits are interpolated between snapshots (Hermite, adaptive jitter buffer, sender timestamps on a real-time clock). Before, trucks used a physics lerp that lagged, stuttered, and froze while your own game was paused, and suits teleported on every packet.
@@ -82,7 +96,7 @@ with BepInEx 6.0.0-be.794. **Clients and server must be updated together**: each
 - The client reconnects automatically, re-authenticating if the server restarted. Server addresses can be host names.
 - The cargo type of a hitched trailer is resolved exactly (several cargo types share a display name).
 - Xbox (GDK) sign-in is compiled only when `XGamingRuntime.dll` exists in the interop folder you build against, so the mod builds against the Steam version.
-- `tools/StarTruckMP.TestBot`: a headless fake player for testing with one copy of the game (see the comment at the top of its `Program.cs`). With `BOT_CONTROL` it goes exactly where a text file tells it to, for testing collisions, ghost mode, visits, tows and trading.
+- `tools/StarTruckMP.TestBot`: a headless fake player for testing with one copy of the game (see the comment at the top of its `Program.cs`). With `BOT_CONTROL` it goes exactly where a text file tells it to, for testing collisions, ghost mode, visits, tows and trading. It can also say WAV files on the radio or nearby and record what it hears.
 
 ## 🌐 Server Hosting
 

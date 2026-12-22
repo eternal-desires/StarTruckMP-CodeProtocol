@@ -7,6 +7,9 @@
         <ImplicitUsings>enable</ImplicitUsings>
     </PropertyGroup>
     <ItemGroup>
+        <PackageReference Include="Concentus" Version="2.2.2" />
+    </ItemGroup>
+    <ItemGroup>
         <ProjectReference Include="..\..\StarTruckMP.Shared\StarTruckMP.Shared.csproj" />
         <Compile Include="..\..\StarTruckMP.Client\Crypto\SessionCipher.cs" Link="SessionCipher.cs" />
         <Compile Include="..\..\StarTruckMP.Client\Crypto\ClientKeyExchange.cs" Link="ClientKeyExchange.cs" />

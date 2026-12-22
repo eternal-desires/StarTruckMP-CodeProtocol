@@ -18,7 +18,6 @@ namespace StarTruckMP.Server.Server;
 public partial class ServerManager
 {
     private const byte ReliableChannel = 0;
-    private const byte VoiceChannel = 0;
     private const int MaxIncomingPacketsPerTick = 256;
     private const int MaxOutgoingPacketsPerTick = 512;
 
@@ -260,10 +259,19 @@ public partial class ServerManager
             notices.Add($"Truck collisions are now {(edited.Collisions ? "on" : "off")}");
         if (edited.GhostMode != _settings.GhostMode)
             notices.Add($"Ghost mode at cargo zones and bays is now {(edited.GhostMode ? "on" : "off")}");
+        if (edited.VoiceChat != _settings.VoiceChat)
+            notices.Add($"Voice chat is now {(edited.VoiceChat ? "on" : "off")}");
+        if (edited.RadioAcrossSectors != _settings.RadioAcrossSectors)
+            notices.Add($"The CB radio now reaches {(edited.RadioAcrossSectors ? "every sector" : "only the sector you are in")}");
+        if (edited.VoiceRange != _settings.VoiceRange)
+            notices.Add($"Talking nearby now carries {edited.VoiceRange:0} m");
         if (notices.Count == 0) return;
 
         _settings.Collisions = edited.Collisions;
         _settings.GhostMode = edited.GhostMode;
+        _settings.VoiceChat = edited.VoiceChat;
+        _settings.RadioAcrossSectors = edited.RadioAcrossSectors;
+        _settings.VoiceRange = edited.VoiceRange;
         foreach (var player in _playerContainer.SnapshotPlayers())
             if (player.HandshakeCompleted) SendRules(player);
         foreach (var notice in notices)
@@ -276,7 +284,11 @@ public partial class ServerManager
     private void SendRules(Player player)
     {
         if (player.ProtocolVersion < NetProtocol.ServerRulesVersion) return;
-        var rules = new ServerRulesDto { Collisions = _settings.Collisions, GhostMode = _settings.GhostMode };
+        var rules = new ServerRulesDto
+        {
+            Collisions = _settings.Collisions, GhostMode = _settings.GhostMode,
+            VoiceChat = _settings.VoiceChat, RadioAcrossSectors = _settings.RadioAcrossSectors, VoiceRange = VoiceRange
+        };
         QueueSendToPeer(rules.Serialize(PacketType.ServerRules), player.Id, ReliableChannel, DeliveryMethod.ReliableOrdered);
     }
 
@@ -321,8 +333,11 @@ public partial class ServerManager
             case PacketType.UpdatePosition:
                 HandleUpdatePosition(packet.PeerId, player, packet.Raw, packet.Channel, packet.DeliveryMethod);
                 break;
+            case PacketType.VoiceFrame:
+                HandleVoice(player, packet.Raw);
+                break;
             case PacketType.Voice:
-                HandleVoice(packet.PeerId, player, packet.Raw);
+                HandleOldVoice(player, packet.Raw);
                 break;
             case PacketType.UpdateSector:
                 HandleUpdateSector(packet.PeerId, player, packet.Raw);
@@ -352,12 +367,6 @@ public partial class ServerManager
                 _logger.LogWarning("Unhandled packet type {PacketType} from peer {PeerId}", packet.PacketType, packet.PeerId);
                 break;
         }
-    }
-
-    private void HandleVoice(int packetPeerId, Player player, byte[] packetRaw)
-    {
-        var dto = new VoiceDto { NetId = packetPeerId, OpusData = packetRaw };
-        QueueSendToAllExcept(dto.Serialize(PacketType.Voice), packetPeerId, VoiceChannel, DeliveryMethod.Unreliable);
     }
 
     private void ProcessOutgoingQueue()
@@ -493,7 +502,7 @@ public partial class ServerManager
         try
         {
             var sessionKey = _serverKeyPair.DeriveSessionKey(hello.ClientPublicKey);
-            player.Cipher = new SessionCipher(sessionKey);
+            player.Cipher = new SessionCipher(sessionKey, hello.ProtocolVersion >= NetProtocol.NonceDirectionVersion);
         }
         catch (Exception ex)
         {
@@ -606,6 +615,7 @@ public partial class ServerManager
         var sectorData = PacketSerializer.Deserialize<UpdateSectorCmd>(raw);
         EndInteractions(player); // before the change, so the ones left behind still hear about it
         player.Sector = string.IsNullOrWhiteSpace(sectorData.Sector) ? "none" : sectorData.Sector;
+        player.Pose = null; // coordinates of the old sector
 
         var update = new UpdateSectorDto { NetId = peerId, Sector = player.Sector };
         QueueSendReliableToAllExcept(update.Serialize(PacketType.UpdateSector), peerId);

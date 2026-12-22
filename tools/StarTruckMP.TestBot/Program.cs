@@ -17,7 +17,9 @@
 //   "tow x y z yaw [player]": keeps saying where the followed (or that) player's truck is behind it (after an accepted tow).
 // <file>.do: things to do once, whenever that file changes: "ask|accept|decline|end board|tow [player]",
 //   "auto board|tow" (says yes to every question from now on), "drop own|lead|world x y z <item id>[,<packed id>...]",
-//   "take <number>|last", "withdraw <number>|last", "chat <text>".
+//   "take <number>|last", "withdraw <number>|last", "chat <text>",
+//   "say radio|nearby|old <file.wav> [loss=percent] [jitter=ms] [repeat=n]" (48 kHz, 16 bit, mono; old = like protocol 7).
+// BOT_VOICE=<path prefix>: writes what it hears to <prefix>-<player>-<channel>-<number>.wav.
 // BOT_SECTOR=<scene name>: stays in that sector instead of following a player, so bots can meet without the game.
 // BOT_PROTOCOL=<n>: claims to be an older version, and then doesn't use anything newer.
 using System.Globalization;
@@ -96,6 +98,14 @@ void Send<T>(T data, PacketType type, DeliveryMethod dm)
     server!.Send(frame, dm);
 }
 
+var voiceBot = new VoiceBot(v => Send(v, PacketType.VoiceFrame, DeliveryMethod.Unreliable), SendOldVoice, Environment.GetEnvironmentVariable("BOT_VOICE"));
+
+void SendOldVoice(byte[] opus)
+{
+    var enc = cipher!.Encrypt([(byte)PacketType.Voice, .. opus]);
+    server!.Send([(byte)PacketType.EncryptedPayload, .. enc], DeliveryMethod.Unreliable);
+}
+
 listener.PeerConnectedEvent += p =>
 {
     Console.WriteLine("connected, sending hello");
@@ -118,7 +128,7 @@ listener.NetworkReceiveEvent += (peer, reader, ch, dm) =>
     {
         case PacketType.ProtocolWelcome:
             netId = raw.Deserialize<ProtocolWelcomeDto>().NetId;
-            cipher = new SessionCipher(ClientKeyExchange.DeriveSessionKey(ecdh, Convert.FromBase64String(auth!.ServerPublicKey!)));
+            cipher = new SessionCipher(ClientKeyExchange.DeriveSessionKey(ecdh, Convert.FromBase64String(auth!.ServerPublicKey!)), protocol >= NetProtocol.NonceDirectionVersion);
             Console.WriteLine($"welcome netId={netId}");
             break;
         case PacketType.SyncPlayers:
@@ -150,7 +160,10 @@ listener.NetworkReceiveEvent += (peer, reader, ch, dm) =>
             break;
         case PacketType.ServerRules:
             var rules = raw.Deserialize<ServerRulesDto>();
-            Console.WriteLine($"rules: collisions={rules.Collisions} ghostMode={rules.GhostMode}");
+            Console.WriteLine($"rules: collisions={rules.Collisions} ghostMode={rules.GhostMode} voice={rules.VoiceChat} radioAcrossSectors={rules.RadioAcrossSectors} range={rules.VoiceRange}");
+            break;
+        case PacketType.Voice:
+            voiceBot.Hear(raw.Deserialize<VoiceDto>());
             break;
         case PacketType.PlayerPose:
             var pp = raw.Deserialize<PlayerPoseDto>();
@@ -236,6 +249,7 @@ void ReadActions()
             case "decline": Request(Kind(), RequestAction.Decline, Other()); break;
             case "end": Request(Kind(), RequestAction.End, Other()); break;
             case "auto": autoAccept.Add(Kind()); break;
+            case "say": voiceBot.Say(p); break;
             case "chat": Send(new ChatCmd { Text = string.Join(' ', p[1..]) }, PacketType.Chat, DeliveryMethod.ReliableOrdered); break;
             case "take": Send(new SharedItemCmd { Action = ItemAction.Take, ItemId = Number() }, PacketType.SharedItem, DeliveryMethod.ReliableOrdered); break;
             case "withdraw": Send(new SharedItemCmd { Action = ItemAction.Withdraw, ItemId = Number() }, PacketType.SharedItem, DeliveryMethod.ReliableOrdered); break;
@@ -375,6 +389,7 @@ var lastDir = new V3 { Z = 1 };
 while ((DateTime.UtcNow - start).TotalSeconds < seconds)
 {
     client.PollEvents();
+    voiceBot.Tick();
     var now = DateTime.UtcNow;
     var elapsed = (now - start).TotalSeconds;
     if (cycleExterior && joined && elapsed >= nextExteriorSwap) { nextExteriorSwap += 30; exteriorLook ^= 1; SendExterior(exteriorLook); }

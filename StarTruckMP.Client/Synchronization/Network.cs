@@ -71,6 +71,7 @@ public class Network
                 PacketType.UpdatePosition => DeliveryMethod.Unreliable,
                 PacketType.PlayerPose     => DeliveryMethod.Unreliable,
                 PacketType.TowPosition    => DeliveryMethod.Unreliable,
+                PacketType.VoiceFrame     => DeliveryMethod.Unreliable,
                 PacketType.ProtocolHello  => DeliveryMethod.ReliableOrdered,
                 PacketType.Chat           => DeliveryMethod.ReliableOrdered,
                 PacketType.PlayerRequest  => DeliveryMethod.ReliableOrdered,
@@ -85,7 +86,7 @@ public class Network
                 ? serialized
                 : BuildEncryptedPacket(serialized), deliveryMethod);
 
-            if (packetType is not (PacketType.UpdatePosition or PacketType.PlayerPose or PacketType.TowPosition or PacketType.SharedItem))
+            if (packetType is not (PacketType.UpdatePosition or PacketType.PlayerPose or PacketType.TowPosition or PacketType.SharedItem or PacketType.VoiceFrame))
                 App.Log.LogInfo($"Packet:{packetType} out {serialized.Length} bytes");
         }
         catch (Exception e)
@@ -95,21 +96,10 @@ public class Network
         }
     }
 
-    /// <summary>Do not use this for normal messages.</summary>
-    public static void SendOpusFrame(byte[] opusFrame)
+    /// <summary>Sends 20 ms of speech, but never unencrypted. Called from the voice thread.</summary>
+    public static void SendVoice(VoiceCmd voice)
     {
-        if (_sessionCipher is null || !IsConnected)
-        {
-            // Cipher not ready yet - drop the frame; it will be missed but that's acceptable.
-            return;
-        }
-
-        // Build plaintext: [1-byte PacketType][opus bytes]
-        var plain = new byte[1 + opusFrame.Length];
-        plain[0] = (byte)PacketType.Voice;
-        opusFrame.CopyTo(plain, 1);
-
-        _server.Send(BuildEncryptedPacket(plain), DeliveryMethod.Unreliable);
+        if (_sessionCipher is not null && IsConnected) SendServerMessage(voice, PacketType.VoiceFrame);
     }
 
     /// <summary>
@@ -350,7 +340,7 @@ public class Network
                     OnTowPosition?.Invoke(raw.Deserialize<TowPositionDto>());
                     break;
                 case PacketType.Voice:
-                    HandleVoice(raw);
+                    OnVoiceReceived?.Invoke(raw.Deserialize<VoiceDto>());
                     break;
                 case PacketType.SharedItem:
                     OnSharedItem?.Invoke(raw.Deserialize<SharedItemDto>());
@@ -402,12 +392,6 @@ public class Network
         {
             reader.Recycle();
         }
-    }
-
-    private static void HandleVoice(byte[] raw)
-    {
-        var dto = raw.Deserialize<VoiceDto>();
-        OnVoiceReceived?.Invoke(dto);
     }
 
     private static void HandlePlayerDisconnected(PlayerDisconnectedDto disconnected)

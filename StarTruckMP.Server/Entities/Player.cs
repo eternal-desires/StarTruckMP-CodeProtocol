@@ -49,4 +49,13 @@ public class Player(int id)
     public int TowedBy { get; set; } = -1;
     /// <summary>When this player last asked somebody something, for rate limiting.</summary>
     public DateTime LastAsk { get; set; }
+
+    /// <summary>What their character did last, or null while that isn't known.</summary>
+    public StarTruckMP.Shared.Cmd.PlayerPoseCmd? Pose { get; set; }
+
+    /// <summary>Speech they may still send right now, in frames, and when that was last counted.</summary>
+    public double VoiceBudget { get; set; }
+    public DateTime LastVoice { get; set; }
+    /// <summary>Numbers the frames of clients that don't do it themselves.</summary>
+    public ushort OldVoiceSequence { get; set; }
 }

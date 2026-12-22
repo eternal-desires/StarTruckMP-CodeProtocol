@@ -54,6 +54,7 @@ internal sealed class Character
     internal int Vehicle => State == PoseState.Hidden ? -1 : _pose.Vehicle;
 
     internal bool IsShown => _root != null && _root.activeSelf;
+    internal bool HasPlace => _root != null;
 
     /// <summary>Where the player's eyes are, in scene space.</summary>
     internal Vector3 Eyes => _root != null ? _root.transform.TransformPoint(0f, EyesAbove, 0f) : Vector3.zero;
