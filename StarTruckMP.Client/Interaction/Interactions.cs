@@ -114,7 +114,11 @@ internal sealed class Interactions
             SetAction($"leave {TruckOf(Boarding.HostId)}", Boarding.Leave);
         else if (_asked is { } asked)
             SetAction($"stop asking {NameOf(asked.Player)}", CancelQuestion);
-        else if (Boarding.IsAboard) { }
+        else if (Boarding.IsAboard)
+        {
+            // Anywhere else in there: a visitor is never stuck and never has to ask.
+            if (!Boarding.IsInAirlock) SetAction("go back to your own truck", EndVisit);
+        }
         else if (!Boarding.IsPlayerInTruck)
         {
             var host = _net.Players.Where(p => p.CanInteract).OrderBy(Boarding.DistanceToHatch).FirstOrDefault();

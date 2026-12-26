@@ -5,7 +5,6 @@ using System.Linq;
 using Il2CppInterop.Runtime.Attributes;
 using StarTruckMP.Client.Characters;
 using StarTruckMP.Client.Interaction;
-using StarTruckMP.Client.Patches;
 using StarTruckMP.Client.Synchronization;
 using StarTruckMP.Shared;
 using StarTruckMP.Shared.Cmd;
@@ -36,6 +35,8 @@ public class NetworkEventsComponent : MonoBehaviour
     private const float GhostTruckGap = 25f, GhostTruckGapExit = 35f;
     private const double GhostCheckInterval = 0.1;
     private double _nextGhostCheck;
+    private const double TruckRetryInterval = 5;
+    private double _nextTruckRetry;
     private double _physicsTime;
 
     /// <summary>The live instance, for the multiplayer menu (main thread only).</summary>
@@ -148,6 +149,7 @@ public class NetworkEventsComponent : MonoBehaviour
             }
         }
 
+        RetryTrucks();
         UpdateGhosts();
 
         foreach (var player in _players.Values) Try("character", player, static p => p.Character?.Tick());
@@ -186,6 +188,22 @@ public class NetworkEventsComponent : MonoBehaviour
     {
         if (netId != Network.NetId) return Find(netId)?.Vehicle;
         return PlayerState.Truck != null ? PlayerState.Truck.transform : null;
+    }
+
+    /// <summary>A player whose truck could not be made is there without one: try again now and then.</summary>
+    private void RetryTrucks()
+    {
+        if (FrameClock.Now < _nextTruckRetry) return;
+        _nextTruckRetry = FrameClock.Now + TruckRetryInterval;
+        foreach (var player in _players.Values)
+        {
+            if (player.PlayerObj == null || player.TruckObj != null) continue;
+            CreateTruck(player);
+            if (player.TruckObj == null) continue;
+            ApplyLivery(player);
+            SpawnContainers(player);
+            App.Log.LogInfo($"({player.NetId}) Created the truck after all");
+        }
     }
 
     /// <summary>Decides which trucks are ghosts and shows them that way.</summary>
@@ -420,7 +438,7 @@ public class NetworkEventsComponent : MonoBehaviour
     private static int VisibleTrailerCount(RemotePlayer player)
     {
         var count = Math.Max(player.Containers.Length, player.TrailerCount);
-        var max = AIVehicleDef_Patch.Instance != null ? AIVehicleDef_Patch.Instance.MaxTrailers : count;
+        var max = TruckFactory.TruckDef != null ? TruckFactory.TruckDef.MaxTrailers : count;
         return Math.Clamp(count, 0, Math.Max(0, max));
     }
 

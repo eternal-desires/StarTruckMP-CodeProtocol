@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Il2CppInterop.Runtime.InteropTypes.Arrays;
@@ -37,8 +37,11 @@ public partial class MultiplayerMenuComponent : MonoBehaviour
 
     private CursorLockMode _prevLockMode;
     private bool _prevCursorVisible;
-    private bool _inputBlocked;
+    private const float InputReturnsWithin = 0.4f;
+
+    private readonly List<InputDevice> _blockedDevices = new();
     private bool _inputBlockFailed;
+    private float _inputReturnsAt = -1f;
     private double _worldEnteredAt = -1;
 
     private readonly Dictionary<string, string> _cargoNames = new();
@@ -76,6 +79,7 @@ public partial class MultiplayerMenuComponent : MonoBehaviour
             SetOpen(!_open);
         }
         UpdateChat();
+        UpdateInputBlock();
 
         if (GameEventsComponent.InWorld)
         {
@@ -122,26 +126,59 @@ public partial class MultiplayerMenuComponent : MonoBehaviour
     /// </summary>
     private void BlockGameInput(bool block)
     {
-        if (block == _inputBlocked) return;
+        if (!block)
+        {
+            if (_blockedDevices.Count > 0 && _inputReturnsAt < 0f) _inputReturnsAt = Time.unscaledTime + InputReturnsWithin;
+            return;
+        }
+        _inputReturnsAt = -1f;
+        if (_blockedDevices.Count > 0) return;
         try
         {
             foreach (var device in new InputDevice[] { Keyboard.current, Mouse.current })
             {
-                if (device == null) continue;
-                if (block) InputSystem.DisableDevice(device);
-                else InputSystem.EnableDevice(device);
+                if (device == null || !device.enabled) continue;
+                InputSystem.DisableDevice(device);
+                _blockedDevices.Add(device);
             }
-            _inputBlocked = block;
         }
         catch (Exception ex)
         {
             if (!_inputBlockFailed) App.Log.LogWarning("[Menu] Could not block game input: " + ex.Message);
             _inputBlockFailed = true;
-            _inputBlocked = false;
+            ReturnGameInput();
         }
     }
 
-    private void OnDisable() => BlockGameInput(false);
+    /// <summary>
+    /// The game gets the keyboard and mouse back once the key or button that closed the menu is up. Otherwise the
+    /// Enter that sent a chat message, or the click on "Close", would also press something in the game.
+    /// </summary>
+    private void UpdateInputBlock()
+    {
+        if (_inputReturnsAt < 0f) return;
+        if (Input.anyKey && Time.unscaledTime < _inputReturnsAt) return;
+        ReturnGameInput();
+    }
+
+    /// <summary>Exactly the devices that were switched off come back, also when another one is the current one by now.</summary>
+    private void ReturnGameInput()
+    {
+        _inputReturnsAt = -1f;
+        foreach (var device in _blockedDevices)
+        {
+            try
+            {
+                if (device.added) InputSystem.EnableDevice(device);
+            }
+            catch (Exception ex)
+            {
+                App.Log.LogWarning("[Menu] Could not give an input device back to the game: " + ex.Message);
+            }
+        }
+        _blockedDevices.Clear();
+    }
+    private void OnDisable() => ReturnGameInput();
 
     private void SaveName()
     {

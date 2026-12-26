@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Linq;
 using System.Text.Json.Serialization;
 using System.Threading;
+using StarTruckMP.Client.Interaction;
 using StarTruckMP.Client.Synchronization;
 using StarTruckMP.Client.UI;
 using StarTruckMP.Shared;
@@ -260,6 +261,7 @@ public class GameEventsComponent : MonoBehaviour
     private bool _subscribedToSectorArrival = false;
     
     private volatile bool _connectedPending;
+    private readonly TutorialDeath _tutorialDeath = new();
 
     private void Update()
     {
@@ -270,6 +272,7 @@ public class GameEventsComponent : MonoBehaviour
         }
 
         UpdateInWorld();
+        _tutorialDeath.Tick();
         SendPositions();
         CheckCargo();
         CheckExterior();

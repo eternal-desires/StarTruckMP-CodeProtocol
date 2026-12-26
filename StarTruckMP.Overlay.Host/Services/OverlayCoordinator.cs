@@ -24,6 +24,7 @@ internal sealed class OverlayCoordinator : IDisposable
     private const string DefaultStartupUrl = "about:blank";
     private bool _disposed;
     private bool _overlayVisible = true;
+    private bool _uiMode;
 
     public OverlayCoordinator(
         OverlayWindow window,
@@ -175,6 +176,7 @@ internal sealed class OverlayCoordinator : IDisposable
 
     private void ApplyUiMode(bool enabled)
     {
+        _uiMode = enabled;
         var hwnd = EnsureWindowHandle();
         if (enabled)
         {
@@ -224,7 +226,11 @@ internal sealed class OverlayCoordinator : IDisposable
         if (!_window.IsVisible)
         {
             _window.Show();
-            _windowStyles.ShowWithoutActivation(EnsureWindowHandle());
+            var hwnd = EnsureWindowHandle();
+            _windowStyles.ShowWithoutActivation(hwnd);
+            // Avalonia writes its own window styles every time it shows the window, for example after the game was
+            // minimised. Without click-through the overlay would take every click that is meant for the game.
+            _windowStyles.SetClickThrough(hwnd, enabled: !_uiMode);
         }
     }
 

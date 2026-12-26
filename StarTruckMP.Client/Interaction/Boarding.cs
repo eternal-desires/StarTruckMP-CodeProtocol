@@ -14,7 +14,7 @@ namespace StarTruckMP.Client.Interaction;
 /// the player at the same place in the real truck. All trucks have the same cabin, so a visit only takes
 /// telling the game to show us in the other truck. That truck has no inside here, so it gets a copy of ours.
 /// The way in and out is the game's own airlock sequence, moved over to the other truck in the same way
-/// (see AirlockPatch).
+/// (see Airlock_Patch), and so are the door buttons and the airlock lever (see CabinDoors).
 /// </summary>
 internal sealed class Boarding
 {
@@ -32,7 +32,9 @@ internal sealed class Boarding
     private Phase _phase;
     private double _phaseStarted;
     private NetworkEventsComponent.RemotePlayer _host;
-    private GameObject _interior;
+    private InteriorCopy _interior;
+    private CabinDoors _doors;
+    private Transform _ownEyes, _eyes; // see Look
     private CinemachineVehiclePOV _pointOfView;
     private bool _failsafeStopped;
 
@@ -44,6 +46,15 @@ internal sealed class Boarding
 
     /// <summary>We are shown in another truck, on the way in or out included.</summary>
     internal bool IsAboard => _phase != Phase.Home;
+
+    /// <summary>For the patches: we are in another truck, not on the way in or out.</summary>
+    internal static bool IsVisiting => _active is { _phase: Phase.Aboard };
+
+    /// <summary>For the patches: our own truck is about to be towed to a recovery bay, with us in it.</summary>
+    internal static void OwnTruckRecovers()
+    {
+        if (_active is { IsAboard: true }) _active._interactions.EndVisit();
+    }
 
     /// <summary>Whose truck we are aboard, or -1.</summary>
     internal int HostId => IsAboard ? _host.NetId : -1;
@@ -82,7 +93,7 @@ internal sealed class Boarding
         return true;
     }
 
-    /// <summary>Goes out through the airlock.</summary>
+    /// <summary>Goes out through the airlock. Needs nobody's permission, and works whatever the doors do.</summary>
     internal void Leave()
     {
         if (_phase != Phase.Aboard || GrabController.instance == null) return;
@@ -120,6 +131,7 @@ internal sealed class Boarding
             return;
         }
         if (Frame != _host.Vehicle) Attach(_host.Vehicle); // their truck was rebuilt, for example with other cargo
+        _interior?.Mirror();
 
         var inTruck = IsPlayerInTruck;
         if (_phase == Phase.Entering && inTruck) SetPhase(Phase.Aboard);
@@ -166,7 +178,9 @@ internal sealed class Boarding
             _failsafeStopped = true;
         }
         DestroyInterior();
-        _interior = InteriorCopy.Create(PlayerState.Truck.transform, frame);
+        var own = PlayerState.Truck.transform;
+        _doors ??= new CabinDoors(own);
+        _interior = new InteriorCopy(own, frame, _doors.Movers);
     }
 
     private void Detach()
@@ -177,6 +191,8 @@ internal sealed class Boarding
         _host = null;
         Frame = null;
         DestroyInterior();
+        _doors?.Restore();
+        _doors = null;
         if (PlayerState.Truck == null || PlayerLocation.instance == null) return;
 
         ShowIn(PlayerState.Truck.transform);
@@ -188,7 +204,7 @@ internal sealed class Boarding
 
     private void DestroyInterior()
     {
-        if (_interior != null) UnityEngine.Object.Destroy(_interior);
+        _interior?.Destroy();
         _interior = null;
     }
 
@@ -220,7 +236,54 @@ internal sealed class Boarding
 
     #endregion
 
+    #region Doors
+
+    /// <summary>
+    /// The game is about to find out what we look at. The copy of the cabin around us has nothing to click on, so
+    /// when there is a door button or the lever in front of us, the game looks from the same place in our own truck.
+    /// </summary>
+    internal static void BeforeLook(InteractRaycaster raycaster) => _active?.Look(raycaster);
+
+    internal static void AfterLook(InteractRaycaster raycaster)
+    {
+        if (_active?._eyes == null) return;
+        raycaster.cameraTransform = _active._eyes;
+        _active._eyes = null;
+    }
+
+    /// <summary>The way out stays usable, also while the tutorial allows only what it is talking about.</summary>
+    internal static bool IsWayOut(InteractTarget target) => _active is { _phase: Phase.Aboard, _doors: { } doors } && doors.Contains(target);
+
+    private void Look(InteractRaycaster raycaster)
+    {
+        if (_phase != Phase.Aboard || _doors == null || Frame == null || PlayerState.Truck == null) return;
+        var eyes = raycaster.cameraTransform;
+        if (eyes == null) return;
+        var own = PlayerState.Truck.transform;
+        var position = own.TransformPoint(Frame.InverseTransformPoint(eyes.position));
+        var rotation = own.rotation * Quaternion.Inverse(Frame.rotation) * eyes.rotation;
+        if (!Physics.Raycast(position, rotation * Vector3.forward, out var hit, raycaster.range, raycaster.layers) ||
+            !_doors.Contains(hit.collider.GetComponentInParent<InteractTarget>())) return;
+
+        if (_ownEyes == null)
+        {
+            _ownEyes = new GameObject("StarTruckMP_Eyes").transform;
+            _ownEyes.SetParent(own, false);
+        }
+        _ownEyes.SetPositionAndRotation(position, rotation);
+        _eyes = eyes;
+        raycaster.cameraTransform = _ownEyes;
+    }
+
+    #endregion
+
     #region Airlock
+
+    /// <summary>The airlock lets us out: somebody pulled the lever.</summary>
+    internal static void LaunchStarts()
+    {
+        if (_active is { _phase: Phase.Aboard }) _active.SetPhase(Phase.Leaving);
+    }
 
     /// <summary>
     /// The game's airlock sequence moves the player relative to our own truck. Around each of its steps the

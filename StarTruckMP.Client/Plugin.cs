@@ -63,7 +63,6 @@ public class Plugin : BasePlugin
         Harmony.CreateAndPatchAll(typeof(ClientHooks));
 #endif
         Harmony.CreateAndPatchAll(typeof(AIVehicleTruck_Patch));
-        Harmony.CreateAndPatchAll(typeof(AIVehicleDef_Patch));
         Harmony.CreateAndPatchAll(typeof(Airlock_Patch));
         Harmony.CreateAndPatchAll(typeof(ForeignItems_Patch));
         

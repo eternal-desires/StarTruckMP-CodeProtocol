@@ -14,6 +14,18 @@ For installation instructions check out the [Wiki](https://github.com/eternal-de
 
 https://github.com/user-attachments/assets/3bb23b56-a32f-426d-af84-c9c058741ef4
 
+## 🌬️ "Second Wind" update (protocol 8)
+
+Fixes for what the first session with real players turned up.
+
+- **Visiting another truck**: the airlock was a trap. The door buttons and the airlock lever now work aboard another truck, so you can walk into the cabin and leave again without anyone's help. **J** also works everywhere in there: at the airlock it lets you out, anywhere else it takes you back to your own truck.
+- **Air during a visit**: the suit kept using up its own air, so a visitor suffocated after about five minutes. Aboard another truck you now breathe the air in there.
+- **Dying during the tutorial**: the game then starts over from the beginning. In a session you now wake up in your own truck instead, with your truck, trailer and job as they were. After the tutorial, the game tows you to a recovery bay as usual; if you died during a visit, that visit ends first.
+- **Waypoints**: after the game window had been minimized, the mod's overlay could swallow every mouse click, on the map too. It lets clicks through again. The game also gets its keyboard and mouse back more reliably after you close the chat or the F1 menu.
+- **Invisible trucks**: at the start of a new game, before the first NPC truck had shown up, other players' trucks were missing.
+
+Only players need this update. It plays together with "Breaker One-Nine", but everyone who wants the fixes has to install it.
+
 ## 📻 "Breaker One-Nine" update (protocol 8)
 
 Voice chat, over the CB radio and face to face.
@@ -32,7 +44,7 @@ Update the server first or together with the clients. Protocol 5 to 7 clients ca
 
 One key does it all: **J** (`ActionKey`). When there is something to do, a line at the bottom of the screen says what it does. Questions from other players are answered with **Y** or **N** (`AcceptKey`, `DeclineKey`).
 
-- **Visit other trucks**: float up to another truck's hatch, press J and wait for the driver to let you in. You go through the airlock and can walk around in the cabin while they drive. J in the airlock takes you back out, with the speed of their truck. Hosts can send visitors back in the Players tab.
+- **Visit other trucks**: float up to another truck's hatch, press J and wait for the driver to let you in. You go through the airlock and can walk around in the cabin while they drive. The door buttons work in there, too, and you breathe the air of their truck. The airlock lever, or J in the airlock, takes you back out with the speed of their truck; J anywhere else in the cabin takes you straight back to your own truck. Leaving never needs permission. Hosts can send visitors back in the Players tab.
 - **Tow other trucks**: from the driver's seat, with another truck within about 55 m behind you, J asks to take it on your maglock. It hangs behind you like a trailer until one of you presses J again, docks, or warps. Both trucks have to be undocked and without trailers. The towed player can walk around in the meantime.
 - **Trade loose cargo**: what you drop in space can be seen and picked up by everyone in the sector. While someone is aboard, the same goes for what lies around in that truck. Boxes keep their contents, and items keep their condition, charge and fill level. Whoever picks an item up owns it: it leaves the other player's game and save. If two players grab the same item, the first one gets it. Story items are never shared, and salvage only after someone has picked it up and dropped it.
 - **Animated characters**: other players are now shown in their own suit, walking, floating or sitting at the wheel, looking where they look, with the item they carry in their hand.
@@ -40,7 +52,7 @@ One key does it all: **J** (`ActionKey`). When there is something to do, a line 
 
 A visit or tow ends when either player warps or leaves the server; a visitor is then put back in the driver's seat of their own truck. Items that belong to someone else never end up in your save.
 
-Known limits: all trucks have the same cabin layout, so aboard another truck you see your own cabin's interior rather than the host's decoration and controls, and you can't drive it. Stowed items (in racks, slots and sockets) aren't shared, only loose ones.
+Known limits: all trucks have the same cabin layout, so aboard another truck you see your own cabin's interior rather than the host's decoration and controls. Apart from the doors and the airlock you can't use anything in it, and you can't drive it. Stowed items (in racks, slots and sockets) aren't shared, only loose ones.
 
 Update the server first or together with the clients. Protocol 5 and 6 clients can still join; they see the old figure and don't get visits, tows or trading.
 

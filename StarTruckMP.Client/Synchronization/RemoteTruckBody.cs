@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using StarTruckMP.Client.Components;
-using StarTruckMP.Client.Patches;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
@@ -143,7 +142,7 @@ internal sealed class RemoteTruckBody
     /// <summary>Copies the simple collision shape the game made for its NPC trucks, which have the same size.</summary>
     private static bool CopyCabShape(Transform target, Vector3 offset)
     {
-        var prefab = AIVehicleDef_Patch.Instance != null ? AIVehicleDef_Patch.Instance.GetPrefab(0) : null;
+        var prefab = TruckFactory.TruckDef != null ? TruckFactory.TruckDef.GetPrefab(0) : null;
         var shapes = prefab != null ? prefab.transform.Find("NPCTruck/Colliders_Simple") : null;
         if (shapes == null) return false;
 

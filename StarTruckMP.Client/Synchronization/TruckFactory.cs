@@ -31,12 +31,32 @@ public static class TruckFactory
         "MaglockHitchVFX"
     ];
 
+    private static AIVehicleDef _truckDef;
+
+    /// <summary>
+    /// The game's own description of its NPC trucks. It is loaded with the game, so it is there before the first NPC
+    /// truck is: at the start of a new game there is no traffic yet.
+    /// </summary>
+    internal static AIVehicleDef TruckDef
+    {
+        get
+        {
+            if (_truckDef != null) return _truckDef;
+            foreach (var def in Resources.FindObjectsOfTypeAll<AIVehicleDef>())
+            {
+                var prefab = def.GetPrefab(0); // the others are drones
+                if (prefab != null && prefab.GetComponent<AIVehicle_Truck>() != null) return _truckDef = def;
+            }
+            return null;
+        }
+    }
+
     public static GameObject CreatePlayerTruck(int nContainers, Vector3 spawnPos, Quaternion spawnRot)
     {
-        var vehicleDef = AIVehicleDef_Patch.Instance;
+        var vehicleDef = TruckDef;
         if (vehicleDef == null)
         {
-            App.Log.LogError("Failed to find AIVehicleDef in scene");
+            App.Log.LogError("Failed to find the AIVehicleDef of the NPC trucks");
             return null;
         }
 
