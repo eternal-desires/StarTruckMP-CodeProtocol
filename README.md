@@ -9,8 +9,8 @@ This port of this mod was written in part by Claude Opus 5.5 and was supervised 
 For installation instructions check out the [Wiki](https://github.com/eternal-desires/StarTruckMP-CodeProtocol/wiki/Installation)
 
 > [!NOTE]
-> When the plugin is loaded it will try to authenticate and connect to the server.
-> To change the server address, go to BepInEx config folder and modify the .cfg file.
+> Press **F1** in the game to join or host a server. You don't have to edit any files for that.
+> To join your last server automatically whenever you load a save, set `AutoConnect` to `true` in `BepInEx/config/StarTruckMP.Client.cfg`.
 
 https://github.com/user-attachments/assets/3bb23b56-a32f-426d-af84-c9c058741ef4
 
@@ -103,9 +103,11 @@ with BepInEx 6.0.0-be.794. **Clients and server must be updated together**: each
 > [!CAUTION]
 > This is just a quick and dirty implementation to get the server up and running, expect bugs and crashes. This is **NOT** intended for production at this point.
 
-1. Download latest build of the Server
-2. Install [.NET 10.0 Runtime](https://dotnet.microsoft.com/download/dotnet/10.0)
-2. Run the `StarTruckMP.Server.exe`!
+To host while you play, press **F1** in the game. You only need these steps for a dedicated server, which runs without the game:
+
+1. Download the zip with `server-win-x64` or `server-linux-x64` in its name from the [Releases](https://github.com/eternal-desires/StarTruckMP-CodeProtocol/releases) page and unzip it
+2. Install the runtimes from the [.NET 10 page](https://dotnet.microsoft.com/download/dotnet/10.0). On Windows you need both the **.NET Runtime** and the **ASP.NET Core Runtime**; on Linux the ASP.NET Core package brings both
+3. Run `StarTruckMP.Server.exe` on Windows, or `dotnet StarTruckMP.Server.dll` in the server's folder on Linux
 
 > [!NOTE]
 > Check the [server hosting wiki](https://github.com/eternal-desires/StarTruckMP-CodeProtocol/wiki/Hosting-a-server)
