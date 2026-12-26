@@ -6,7 +6,7 @@ This port of this mod was written in part by Claude Opus 5.5 and was supervised 
 
 
 ## 🎮 Gamers
-For installation instructions check out the [Wiki](https://github.com/pitermcflebor/StarTruckMP/wiki/%F0%9F%8E%AE-Installation)
+For installation instructions check out the [Wiki](https://github.com/eternal-desires/StarTruckMP-CodeProtocol/wiki/Installation)
 
 > [!NOTE]
 > When the plugin is loaded it will try to authenticate and connect to the server.
@@ -108,14 +108,14 @@ with BepInEx 6.0.0-be.794. **Clients and server must be updated together**: each
 2. Run the `StarTruckMP.Server.exe`!
 
 > [!NOTE]
-> Check the [server hosting wiki](https://github.com/pitermcflebor/StarTruckMP/wiki/%F0%9F%8C%90-Server-hosting)
+> Check the [server hosting wiki](https://github.com/eternal-desires/StarTruckMP-CodeProtocol/wiki/Hosting-a-server)
 
 ## 🚧 Developers
 
 Anyone willing to contribute feel free to jump in!
 
 > [!NOTE]
-> Check out [the development wiki](https://github.com/pitermcflebor/StarTruckMP/wiki/%F0%9F%9A%A7-Development)
+> Check out [the development wiki](https://github.com/eternal-desires/StarTruckMP-CodeProtocol/wiki/Development)
 
 # Credits
 
